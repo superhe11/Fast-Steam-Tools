@@ -16,7 +16,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
     private Job GetJob(string jobId)
     {
         if (!jobs.TryGetValue(jobId, out var job))
-            throw new InvalidOperationException(L.T("Задание не найдено."));
+            throw new InvalidOperationException(L.T("Job not found."));
         if (job.State is not ("complete" or "partial" or "failed" or "cancelled") && activeBatch is { } batch && batch.JobId == jobId && batch.Snapshot() is { } snapshot)
             return job with
             {
@@ -36,18 +36,18 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
     public IDisposable BeginMaintenance()
     {
         if (!gate.Wait(0))
-            throw new InvalidOperationException(L.T("Дождитесь окончания установки."));
+            throw new InvalidOperationException(L.T("Wait for the installation to finish."));
         return new Lease(gate);
     }
     public object Dispatch(string method, JsonElement args) => method switch
     {
-        "status" => new { installed = LuaCatalog.List(settings.LuaDirectories()).Select(e => e.AppId).ToArray(), busy = IsBusy, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language },
+        "status" => new { installed = LuaCatalog.List(settings.LuaDirectories()).Select(e => e.AppId).ToArray(), busy = IsBusy, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations },
         "connect" => OpenConnection(),
         "installBatch" => StartBatch(args.GetProperty("appids").EnumerateArray().Select(id => id.GetString()!).ToArray()),
         "cancelBatch" => new { cancellationRequested = CancelBatch(args.GetProperty("jobId").GetString()!) },
         "install" => Start(args.GetProperty("appid").GetString()!),
         "job" => GetJob(args.GetProperty("jobId").GetString()!),
-        _ => throw new InvalidOperationException(L.T("Неизвестный метод FST."))
+        _ => throw new InvalidOperationException(L.T("Unknown FST method."))
     };
     private object OpenConnection()
     {
@@ -69,7 +69,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
         }
         catch { lease.Dispose(); throw; }
         var jobId = Guid.NewGuid().ToString("N");
-        jobs[jobId] = new("downloading", L.T("Скачивание из Ryuu…"));
+        jobs[jobId] = new("downloading", L.T("Downloading from Ryuu…"));
         _ = Task.Run(async () =>
         {
             var archive = Path.Combine(Settings.DataRoot, jobId + ".zip");
@@ -79,15 +79,15 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                 await client.DownloadAsync(id, key, archive);
                 var result = await SlsBackend.InstallAsync(archive, id, settings, state => jobs[jobId] = new(state, L.T(state switch
                 {
-                    "stopping" => "Завершение Steam перед установкой…",
-                    "restarting" => "Установлено. Steam перезапускается…",
-                    _ => "Установка Lua и манифестов…"
+                    "stopping" => "Closing Steam before installation…",
+                    "restarting" => "Installed. Restarting Steam…",
+                    _ => "Installing Lua and manifests…"
                 })));
-                Log("Установлена игра {0}: Lua — {1}, манифестов — {2}. Копия: {3}", id, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
-                jobs[jobId] = new("complete", L.T("Добавлено в библиотеку"));
-                notify(L.F("Игра {0} добавлена.", id));
+                Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", id, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
+                jobs[jobId] = new("complete", L.T("Added to library"));
+                notify(L.F("Game {0} added.", id));
             }
-            catch (Exception e) { if (e is RyuuAuthException) session.Reject(key); var message = e is HttpRequestException or OperationCanceledException ? RyuuSession.SafeError(e) : L.T(e.Message); jobs[jobId] = new("failed", message); Log("Ошибка установки: {0}", message); notify(message); }
+            catch (Exception e) { if (e is RyuuAuthException) session.Reject(key); var message = e is HttpRequestException or OperationCanceledException ? RyuuSession.SafeError(e) : L.T(e.Message); jobs[jobId] = new("failed", message); Log("Installation failed: {0}", message); notify(message); }
             finally { try { File.Delete(archive); } finally { lease.Dispose(); } }
         });
         return new
@@ -107,7 +107,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
         }
         catch { lease.Dispose(); throw; }
         var jobId = Guid.NewGuid().ToString("N");
-        jobs[jobId] = new("downloading", L.T("Скачивание из Ryuu…"));
+        jobs[jobId] = new("downloading", L.T("Downloading from Ryuu…"));
         var operation = new BatchOperation(jobId, ids);
         activeBatch = operation;
         _ = Task.Run(async () =>
@@ -128,7 +128,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                     (archive, id) =>
                     {
                         var installed = SlsBackend.Install(archive, id, settings);
-                        Log("Установлена игра {0}: Lua — {1}, манифестов — {2}. Копия: {3}", id, installed.LuaFiles, installed.ManifestFiles, installed.BackupDirectory);
+                        Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", id, installed.LuaFiles, installed.ManifestFiles, installed.BackupDirectory);
                     },
                     () => SteamControl.Start(settings), settings.RestartAfterInstall,
                     (state, id) =>
@@ -152,7 +152,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             {
                 var message = L.T(e.Message);
                 BatchReporting.Publish(() => jobs[jobId] = new("failed", message),
-                    () => Log("Ошибка установки: {0}", message), () => notify(message));
+                    () => Log("Installation failed: {0}", message), () => notify(message));
             }
             finally
             {
@@ -161,7 +161,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                     if (Directory.Exists(directory))
                         Directory.Delete(directory, true);
                 }
-                catch (Exception e) { Log("Ошибка установки: {0}", e.Message); }
+                catch (Exception e) { Log("Installation failed: {0}", e.Message); }
                 finally { activeBatch = null; operation.Dispose(); lease.Dispose(); }
             }
         });

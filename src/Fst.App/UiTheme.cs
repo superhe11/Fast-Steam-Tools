@@ -86,11 +86,22 @@ internal class FstWindow : Form
         Controls.Add(mark);
         var heading = UiTheme.Label("Fast Steam Tools", new Rectangle(52, 15, size.Width - 220, 25), 12, bold: true);
         Controls.Add(heading);
-        languageButton = UiTheme.Button(L.Language == "ru" ? "RU / en" : "ru / EN", new Rectangle(size.Width - 144, 12, 82, 28));
+        languageButton = UiTheme.Button(L.Language.ToUpperInvariant() + " ▾", new Rectangle(size.Width - 144, 12, 82, 28));
         Controls.Add(languageButton);
-        languageButton.Click += (_, _) => L.Language = L.Language == "ru" ? "en" : "ru";
+        var languages = new ContextMenuStrip();
+        languageButton.Click += (_, _) =>
+        {
+            languages.Items.Clear();
+            foreach (var locale in L.AvailableLanguages)
+            {
+                var item = new ToolStripMenuItem(locale.Name) { Checked = locale.Code == L.Language };
+                item.Click += (_, _) => L.Language = locale.Code;
+                languages.Items.Add(item);
+            }
+            languages.Show(languageButton, new Point(0, languageButton.Height));
+        };
         L.Changed += Translate;
-        FormClosed += (_, _) => L.Changed -= Translate;
+        FormClosed += (_, _) => { L.Changed -= Translate; languages.Dispose(); };
         var close = UiTheme.Button("×", new Rectangle(size.Width - 48, 12, 28, 28));
         close.Click += (_, _) => Close();
         Controls.Add(close);
@@ -116,7 +127,7 @@ internal class FstWindow : Form
             }
         }
         Visit(this);
-        languageButton.Text = L.Language == "ru" ? "RU / en" : "ru / EN";
+        languageButton.Text = L.Language.ToUpperInvariant() + " ▾";
     }
     protected override void OnPaint(PaintEventArgs e)
     {

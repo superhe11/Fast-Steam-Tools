@@ -15,7 +15,7 @@ public sealed class IncompleteInstallRollbackException(string backupDirectory, E
 
 public static partial class ManifestInstaller
 {
-    public static string ValidateAppId(string id) => Regex.IsMatch(id, "^[1-9][0-9]{0,9}$") && uint.TryParse(id, out _) ? id : throw new InvalidDataException("Некорректный AppID.");
+    public static string ValidateAppId(string id) => Regex.IsMatch(id, "^[1-9][0-9]{0,9}$") && uint.TryParse(id, out _) ? id : throw new InvalidDataException("Invalid AppID.");
 
     public static InstallResult Install(string archive, string appId, InstallPlan plan, string backupRoot)
     {
@@ -29,7 +29,7 @@ public static partial class ManifestInstaller
         {
             var normalized = entry.FullName.Replace('\\', '/');
             if (normalized.StartsWith('/') || normalized.Split('/').Any(p => p == ".." || p.Contains(':')))
-                throw new InvalidDataException("Небезопасный путь в архиве.");
+                throw new InvalidDataException("Unsafe archive path.");
             if (entry.Name.Length == 0)
                 continue;
             var name = normalized.Split('/').Last();
@@ -37,9 +37,9 @@ public static partial class ManifestInstaller
             if (ext is not ".lua" and not ".manifest")
                 continue;
             if (entry.Length > 64L * 1024 * 1024 || (total += entry.Length) > 256L * 1024 * 1024)
-                throw new InvalidDataException("Архив превышает допустимый размер.");
+                throw new InvalidDataException("Archive exceeds the size limit.");
             if (files.Any(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("Повторяющееся имя файла.");
+                throw new InvalidDataException("Duplicate filename.");
             if (ext == ".manifest" && !Regex.IsMatch(name, "^[0-9]+_[0-9]+\\.manifest$"))
                 throw new InvalidDataException("Неизвестный формат имени манифеста.");
             if (ext == ".lua" && !Regex.IsMatch(name, "^[0-9]+\\.lua$"))
@@ -49,13 +49,13 @@ public static partial class ManifestInstaller
             stream.CopyTo(buffer);
             var bytes = buffer.ToArray();
             if (ext == ".manifest" && (bytes.Length < 12 || BitConverter.ToUInt32(bytes) != 0x71F617D0))
-                throw new InvalidDataException("Файл не является бинарным манифестом Steam.");
+                throw new InvalidDataException("The file is not a binary Steam manifest.");
             if (ext == ".lua")
             {
                 var text = new UTF8Encoding(false, true).GetString(bytes);
                 ValidateLua(text);
                 if (!Regex.IsMatch(text, @"(?im)^\s*addappid\s*\("))
-                    throw new InvalidDataException("Lua не содержит addappid.");
+                    throw new InvalidDataException("Lua has no addappid statement.");
                 text = TransformLua(text, plan.AutoUpdate);
                 bytes = Encoding.UTF8.GetBytes(text);
             }
@@ -63,7 +63,7 @@ public static partial class ManifestInstaller
         }
         var mainLua = files.SingleOrDefault(f => f.Name == appId + ".lua");
         if (mainLua == default || !Regex.IsMatch(Encoding.UTF8.GetString(mainLua.Bytes), @"(?im)^\s*addappid\s*\(\s*" + appId + @"\s*[,)]"))
-            throw new InvalidDataException("В архиве нет Lua для запрошенной игры.");
+            throw new InvalidDataException("The archive has no Lua for the requested game.");
         // Reject links before making any changes. Writes are flat, never archive-controlled paths.
         var luaDirs = new[] { plan.LuaDirectory }.Concat(plan.AdditionalLuaDirectories ?? []).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var depotDirs = new[] { plan.DepotDirectory }.Concat(plan.MirrorManifests ? new[] { Path.Combine(plan.SteamRoot, "depotcache") } : []).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -129,7 +129,7 @@ public static partial class ManifestInstaller
                 continue;
             if (Regex.IsMatch(code, "^setmanifestid\\s*\\(\\s*[0-9]+\\s*,\\s*\"[0-9]+\"\\s*(?:,\\s*[0-9]+\\s*)?\\)\\s*;?\\s*(?:--.*)?$", RegexOptions.IgnoreCase))
                 continue;
-            throw new InvalidDataException("Lua содержит команды вне формата манифеста. Установка остановлена.");
+            throw new InvalidDataException("Lua contains unsupported commands. Installation stopped.");
         }
     }
 

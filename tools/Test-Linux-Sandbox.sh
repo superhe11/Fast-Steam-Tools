@@ -62,6 +62,13 @@ rm "$run_dir/create.log"
 "$box" exec timeout 45 release/fst-linux-x64/app/fst --preview 2>&1 | tee "$results/gui.log"
 podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-main.png" "$results/fst-linux.png"
 test -s "$results/fst-linux.png"
+"$box" exec timeout 45 release/fst-linux-x64/app/fst --preview-settings 2>&1 | tee "$results/settings-ui.log"
+for language in ru en be; do
+  for page in main settings; do
+    podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-$page-$language.png" "$results/fst-$page-$language.png"
+    test -s "$results/fst-$page-$language.png"
+  done
+done
 "$box" exec timeout 45 release/fst-linux-x64/app/fst --preview-notification 2>&1 | tee "$results/notification.log"
 for position in top bottom; do
   podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-notification-$position.png" "$results/fst-notification-$position.png"

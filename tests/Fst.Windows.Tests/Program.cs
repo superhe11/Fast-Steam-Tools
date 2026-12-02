@@ -21,6 +21,10 @@ using (var batchArgs = System.Text.Json.JsonDocument.Parse("{\"appids\":[\"440\"
     var status = System.Text.Json.JsonSerializer.SerializeToElement(jobs.Dispatch("status", batchArgs.RootElement));
     Check(status.GetProperty("batchCancel").GetBoolean(), "Windows advertises batch cancellation");
     Check(status.GetProperty("batchInstall").GetBoolean(), "Windows advertises batch installation");
+    Localization.Language = "be";
+    var localized = System.Text.Json.JsonSerializer.SerializeToElement(jobs.Dispatch("status", batchArgs.RootElement));
+    Check(localized.GetProperty("language").GetString() == "be" && localized.GetProperty("translations").GetProperty("Connect Ryuu").GetString() == "Падключыць Ryuu", "Windows bridge exports the selected locale to the store");
+    Localization.Language = "ru";
 }
 var authenticated = new RyuuSession(loadSaved: false);
 typeof(RyuuSession).GetField("key", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(authenticated, "test-key");

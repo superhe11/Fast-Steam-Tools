@@ -1,14 +1,36 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 namespace Fst.Core;
+
+public sealed record LanguageInfo(string Code, string Name, string SteamLanguage);
 
 public static class Localization
 {
-    private static string language = "ru";
+    private sealed record Locale(LanguageInfo Info, Dictionary<string, string> Messages, Dictionary<string, string> Store);
+    private sealed record Catalog(IReadOnlyDictionary<string, Locale> Locales, IReadOnlyDictionary<string, string> Sources,
+        IReadOnlyList<LanguageInfo> Languages, IReadOnlyList<string> Errors);
+
+    private static volatile Catalog catalog = LoadCatalog([Path.Combine(AppContext.BaseDirectory, "locales")]);
+    private static volatile string language = "ru";
+    public static IReadOnlyList<LanguageInfo> AvailableLanguages => catalog.Languages;
+    public static IReadOnlyList<string> LoadErrors => catalog.Errors;
+    public static string SteamLanguage
+    {
+        get
+        {
+            var current = catalog;
+            return Selected(current, Language).Info.SteamLanguage;
+        }
+    }
     public static string Language
     {
-        get => language; set
+        get => language;
+        set
         {
-            var next = value == "en" ? "en" : "ru";
+            var next = value is not null && catalog.Locales.ContainsKey(value) ? value.ToLowerInvariant() : "ru";
             if (next == language)
                 return;
             language = next;
@@ -16,241 +38,201 @@ public static class Localization
         }
     }
     public static event Action? Changed;
-    private static readonly Dictionary<string, string> English = new()
+
+    /// <summary>Loads bundled locales, then overrides from directories in priority order. Missing directories are allowed.</summary>
+    public static void Reload(params string[] directories)
     {
-        ["Отменить бандл"] = "Cancel batch",
-        ["Отмена…"] = "Cancelling…",
-        ["Бандл отменён."] = "Batch cancelled.",
-        ["Установка пропущена: бандл отменён."] = "Installation skipped: the batch was cancelled.",
-        ["ожидание ответа Ryuu"] = "waiting for Ryuu",
-        ["получено {0} КБ"] = "received {0} KB",
-        ["Приложение {0} из {1} · {2} · прошло {3} с"] = "App {0} of {1} · {2} · {3} s elapsed",
-        ["Отмена запрошена. Текущая запись файлов будет завершена безопасно."] = "Cancellation requested. Any file writes in progress will finish safely.",
-        ["Установка пропущена: бандл остановлен из-за неполного отката."] = "Installation skipped: the batch stopped because rollback was incomplete.",
-        ["Бандл остановлен. Steam оставлен закрытым. {0}"] = "Batch stopped. Steam has been left closed. {0}",
-        ["Steam оставлен закрытым."] = "Steam has been left closed.",
-        ["Установка бандлов пока доступна только на Linux."] = "Bundle installation is currently available only on Linux.",
-        ["Бандл должен содержать от 1 до 200 приложений."] = "A bundle must contain between 1 and 200 apps.",
-        ["Ryuu: HTTP {0}. Повторите попытку позже."] = "Ryuu: HTTP {0}. Try again later.",
-        ["Не удалось связаться с Ryuu: {0}. Проверьте соединение."] = "Could not reach Ryuu: {0}. Check your connection.",
-        ["Бандл: {0}"] = "Bundle: {0}",
-        ["Бандл: установлено {0} из {1}."] = "Bundle: installed {0} of {1}.",
-        ["Откат завершён не полностью. Резервная копия и диагностика: {0}"] = "Rollback was incomplete. Backup and diagnostics: {0}",
-        ["Не удалось завершить Steam. Закройте его и повторите установку."] = "Steam could not be stopped. Close it and retry installation.",
-        ["Перед установкой завершите Steam."] = "Close Steam before installing.",
-        ["Завершение Steam перед установкой…"] = "Closing Steam before installation…",
-        ["Запускать Steam после добавления игры"] = "Start Steam after adding a game",
-        ["Перед добавлением игры Steam будет закрыт."] = "Steam will be closed before adding a game.",
-        ["Установите libsecret и запустите хранилище Secret Service."] = "Install libsecret and start a Secret Service keyring.",
-        ["Установите lumalinux и выберите liblumalinux.so в каталогах."] = "Install lumalinux and select liblumalinux.so in Folders.",
-        ["Не найден steamidra_lite.py. Обновите lumalinux или выберите инструмент в каталогах."] = "steamidra_lite.py was not found. Update lumalinux or select the tool in Folders.",
-        ["Инструмент lumalinux завершился с ошибкой. Файлы Steam не изменены."] = "The lumalinux tool failed. Steam files were not changed.",
-        ["Инструмент lumalinux не создал файлы: {0}. Файлы Steam не изменены."] = "The lumalinux tool did not create: {0}. Steam files were not changed.",
-        ["Установите Python 3 для запуска инструмента lumalinux."] = "Install Python 3 to run the lumalinux tool.",
-        ["Выберите liblumalinux.so."] = "Select liblumalinux.so.",
-        ["Повреждён блок FST в keys.txt. Файл сохранён без изменений."] = "The FST block in keys.txt is malformed. The file was preserved.",
-        ["Запускать при входе в систему"] = "Start at login",
-        ["Удалите пакет командой:"] = "Remove the package with:",
-        ["Разблокируйте системное хранилище ключей."] = "Unlock the system keyring.",
-        ["Не удалось удалить ключ из хранилища."] = "Could not remove the key from the keyring.",
-        ["Выберите папку Steam с steam.sh."] = "Select the Steam folder containing steam.sh.",
-        ["Рядом с SLSsteam.so нет library-inject.so."] = "library-inject.so is missing next to SLSsteam.so.",
-        ["Установите SLSsteam и выберите SLSsteam.so в каталогах."] = "Install SLSsteam and select SLSsteam.so in Folders.",
-        ["Выберите SLSsteam.so."] = "Select SLSsteam.so.",
-        ["Выбрать файл"] = "Choose file",
-        ["FST запущен. Источник: Ryuu. Подключение хранится в системном хранилище ключей."] = "FST started. Source: Ryuu. Connection stored in the system keyring.",
-        ["Я вошёл через Discord"] = "I've signed in with Discord",
-        ["Поиск по AppID или названию"] = "Search by AppID or name",
-        ["fst / библиотека steam"] = "fst / steam library",
-        ["fst / подключение"] = "fst / connection",
-        ["fst / каталоги"] = "fst / folders",
-        ["fst / добавленные lua"] = "fst / added lua",
-        ["fst / удаление"] = "fst / uninstall",
-        ["fst / файлы"] = "fst / files",
-        ["Назад"] = "Back",
-        ["Открыть"] = "Open",
-        ["Скопировать путь"] = "Copy path",
-        ["Не удалось прочитать файлы."] = "Could not read files.",
-        ["Выберите текстовый файл или папку."] = "Select a text file or folder.",
-        ["Открыть FST"] = "Open FST",
-        ["Подключить Ryuu"] = "Connect Ryuu",
-        ["Открыть логи"] = "Open logs",
-        ["Логи"] = "Logs",
-        ["Использовать установленную обёртку Steam"] = "Use installed Steam wrapper",
-        ["Перезапустить Steam"] = "Restart Steam",
-        ["Выход"] = "Exit",
-        ["Подключить"] = "Connect",
-        ["Подключение"] = "Connection",
-        ["Отключить"] = "Disconnect",
-        ["Проверить подключение"] = "Check connection",
-        ["Войдите через Discord"] = "Sign in with Discord",
-        ["Войдите через Discord в браузере"] = "Sign in with Discord in your browser",
-        ["Ryuu подключён"] = "Ryuu connected",
-        ["Ryuu не подключён"] = "Ryuu disconnected",
-        ["Steam подключён"] = "Steam connected",
-        ["Ожидание Steam"] = "Waiting for Steam",
-        ["Перезапустить"] = "Restart",
-        ["ПОВЕДЕНИЕ"] = "BEHAVIOR",
-        ["Запускать вместе с Windows"] = "Start with Windows",
-        ["Перезапускать Steam после добавления игры"] = "Restart Steam after adding a game",
-        ["Не удалось изменить автозапуск."] = "Could not change startup settings.",
-        ["Каталоги"] = "Folders",
-        ["Файлы FST"] = "FST files",
-        ["Добавленные Lua"] = "Added Lua",
-        ["Удалить FST"] = "Uninstall FST",
-        ["Удалить FST из системы?"] = "Uninstall FST from this PC?",
-        ["Также удалить все добавленные Lua"] = "Also remove all added Lua scripts",
-        ["Отмена"] = "Cancel",
-        ["Удаление не завершено. Проверьте доступ к файлам."] = "Uninstall failed. Check file permissions.",
-        ["МАНИФЕСТЫ"] = "MANIFESTS",
-        ["Выбрать папку"] = "Choose folder",
-        ["Выберите папку с steam.exe"] = "Select the folder containing steam.exe",
-        ["В выбранной папке нет steam.exe"] = "The selected folder has no steam.exe",
-        ["Сохранить"] = "Save",
-        ["Проверьте пути к папкам."] = "Check the folder paths.",
-        ["Не найден steam.exe"] = "steam.exe was not found",
-        ["steam.exe не найден."] = "steam.exe was not found.",
-        ["Удалить выбранные"] = "Delete selected",
-        ["Выбрать все"] = "Select all",
-        ["Lua не найдены"] = "No Lua scripts found",
-        ["Добавлено: {0} · выбрано: {1}"] = "Added: {0} · selected: {1}",
-        ["Удалено: {0}. Перезапустите Steam."] = "Removed: {0}. Restart Steam.",
-        ["Не удалось удалить Lua. Проверьте доступ к файлам."] = "Could not remove Lua. Check file permissions.",
-        ["Удалено: {0}; ошибок: {1}."] = "Removed: {0}; failed: {1}.",
-        ["Дождитесь окончания установки."] = "Wait for the installation to finish.",
-        ["Установка уже идёт. Дождитесь завершения."] = "An installation is already in progress. Please wait.",
-        ["Задание не найдено."] = "Job not found.",
-        ["Неизвестный метод FST."] = "Unknown FST method.",
-        ["Скачивание из Ryuu…"] = "Downloading from Ryuu…",
-        ["Установка Lua и манифестов…"] = "Installing Lua and manifests…",
-        ["Установлено. Steam перезапускается…"] = "Installed. Restarting Steam…",
-        ["Добавлено в библиотеку"] = "Added to library",
-        ["Игра {0} добавлена."] = "Game {0} added.",
-        ["Ищем сохранённое подключение…"] = "Looking for a saved connection…",
-        ["Завершите вход в браузере\nи нажмите «Подключить» снова."] = "Finish signing in in your browser\nand click Connect again.",
-        ["Ryuu: подключитесь повторно"] = "Ryuu: reconnect required",
-        ["Ryuu: подключение сохранено, сервер временно недоступен"] = "Ryuu: connection saved, server temporarily unavailable",
-        ["Ryuu: требуется переподключение"] = "Ryuu: reconnect required",
-        ["Код или ключ Ryuu недействителен. Получите новый код на сайте."] = "Ryuu rejected the connection. Sign in again.",
-        ["Не удалось связаться с Ryuu. Проверьте соединение и повторите попытку."] = "Could not reach Ryuu. Check your connection and try again.",
-        ["Ryuu не ответил вовремя. Повторите попытку."] = "Ryuu timed out. Try again.",
-        ["Не удалось подключить Ryuu. Проверьте код и повторите попытку."] = "Could not connect to Ryuu. Try signing in again.",
-        ["Требуется подключение Ryuu. Откройте «Подключить Ryuu» в меню FST."] = "Ryuu connection required. Choose Connect Ryuu from the FST menu.",
-        ["Ryuu временно ограничил запросы или достигнут лимит скачиваний. Попробуйте позже."] = "Ryuu request or download limit reached. Try again later.",
-        ["В Ryuu нет файлов для этой игры или маршрут сервиса изменился."] = "Ryuu has no files for this game, or its API has changed.",
-        ["Не удалось открыть папку FST."] = "Could not open the FST folder.",
-        ["Steam не завершился за 45 секунд. Файлы установлены; перезапустите Steam вручную."] = "Steam did not exit within 45 seconds. Files are installed; restart Steam manually.",
-        ["FST запущен. Источник: Ryuu. Подключение хранится в хранилище Windows."] = "FST started. Source: Ryuu. Connection stored in Windows Credential Manager.",
-        ["Ryuu успешно подключён."] = "Ryuu connected successfully.",
-        ["Ошибка переноса подключения Ryuu: {0}"] = "Ryuu connection import failed: {0}",
-        ["Проверка подключения Ryuu остановлена."] = "Ryuu connection maintenance stopped.",
-        ["Ошибка внедрения интерфейса: {0}"] = "Store UI injection failed: {0}",
-        ["Соединение с Steam CEF восстановлено."] = "Connection to Steam CEF restored.",
-        ["Ошибка WebSocket Steam CEF ({0}): {1}"] = "Steam CEF WebSocket error ({0}): {1}",
-        ["Ошибка чтения Steam CEF: {0}"] = "Could not read Steam CEF: {0}",
-        ["Ошибка загрузки сохранённого подключения Ryuu: {0}"] = "Could not load the saved Ryuu connection: {0}",
-        ["Ошибка поддержки подключения Ryuu: {0}"] = "Ryuu connection upkeep failed: {0}",
-        ["Игра {0} скачана из Ryuu."] = "Game {0} downloaded from Ryuu.",
-        ["Установлена игра {0}: Lua — {1}, манифестов — {2}. Копия: {3}"] = "Installed game {0}: {1} Lua, {2} manifests. Backup: {3}",
-        ["Ошибка установки: {0}"] = "Installation failed: {0}",
-        ["Настройка завершена: автозапуск включён, Steam подготовлен."] = "Setup complete: startup enabled, Steam prepared.",
-        ["Сбой FST: {0}"] = "FST error: {0}",
-        ["Открыта папка: {0}"] = "Opened folder: {0}",
-        ["Ошибка открытия папки: {0}"] = "Could not open folder: {0}",
-        ["Удалено Lua: {0}"] = "Lua scripts removed: {0}",
-        ["Проверка языка логов."] = "Log language check.",
-        ["Некорректный AppID."] = "Invalid AppID.",
-        ["Lua уже удалён."] = "Lua has already been removed.",
-        ["Путь Lua содержит ссылку."] = "The Lua path contains a link.",
-        ["Lua содержит команды вне формата манифеста. Установка остановлена."] = "Lua contains unsupported commands. Installation stopped.",
-        ["В архиве нет Lua для запрошенной игры."] = "The archive has no Lua for the requested game.",
-        ["Файл не является бинарным манифестом Steam."] = "The file is not a binary Steam manifest.",
-        ["Небезопасный путь в архиве."] = "Unsafe archive path.",
-        ["Повторяющееся имя файла."] = "Duplicate filename.",
-        ["Архив превышает допустимый размер."] = "Archive exceeds the size limit.",
-        ["Lua не содержит addappid."] = "Lua has no addappid statement.",
-        ["Ryuu вернул страницу вместо архива."] = "Ryuu returned a page instead of an archive.",
-        ["Ryuu вернул ответ API вместо ZIP. Файлы игры могут быть недоступны."] = "Ryuu returned an API response instead of a ZIP. Game files may be unavailable.",
-        ["Загрузка слишком большая."] = "Download exceeds the size limit.",
-        ["Ryuu вернул неполный ответ авторизации."] = "Ryuu returned an incomplete authentication response.",
-        ["Ryuu вернул неверный ответ авторизации. Попробуйте позже."] = "Ryuu returned an invalid authentication response. Try again later.",
-        [LuaLoader.MissingMessage] = "No Lua loader was found in the Steam folder, so Steam cannot see added games. Install BetterSteamTools (dwmapi.dll, xinput1_4.dll and OpenSteamTool.dll next to steam.exe) or select the correct Steam folder in Folders.",
-        [LuaLoader.SignaturesUnavailableMessage] = "Could not prepare Steam compatibility files. Check the internet connection and try again. See the logs for details.",
-        ["Файл Steam не найден: {0}"] = "Steam file not found: {0}",
-        ["Подготовка совместимости Steam: {0}, SHA-256 {1}, каталог {2}"] = "Preparing Steam compatibility: {0}, SHA-256 {1}, directory {2}",
-        ["Используется кэш совместимости Steam: {0}"] = "Using Steam compatibility cache: {0}",
-        ["Установлен встроенный файл совместимости Steam: {0}"] = "Installed bundled Steam compatibility file: {0}",
-        ["Не удалось прочитать кэш совместимости Steam: {0}: {1}"] = "Could not read Steam compatibility cache: {0}: {1}",
-        ["Зеркало совместимости Steam: {0}: HTTP {1}, тип {2}, размер {3}"] = "Steam compatibility mirror: {0}: HTTP {1}, type {2}, size {3}",
-        ["Ответ совместимости Steam превышает 2 МиБ: {0}"] = "Steam compatibility response exceeds 2 MiB: {0}",
-        ["Зеркало вернуло неверный TOML совместимости Steam: {0}, байт {1}"] = "Mirror returned invalid Steam compatibility TOML: {0}, bytes {1}",
-        ["Файл совместимости Steam сохранён: {0}"] = "Steam compatibility file saved: {0}",
-        ["Ошибка зеркала совместимости Steam: {0}: {1}"] = "Steam compatibility mirror error: {0}: {1}",
-        ["Таймаут зеркала совместимости Steam: {0}, лимит {1} с"] = "Steam compatibility mirror timed out: {0}, limit {1} s",
-        ["Ошибка чтения или записи совместимости Steam: {0}: {1}"] = "Steam compatibility read or write error: {0}: {1}",
-        ["Установлены файлы совместимости Steam: {0}"] = "Steam compatibility files installed: {0}",
-        ["Не удалось загрузить файлы совместимости Steam: {0}"] = "Could not download Steam compatibility files: {0}",
-        ["Установка Lua-загрузчика BetterSteamTools…"] = "Installing the BetterSteamTools Lua loader…",
-        ["Не удалось установить BetterSteamTools: {0}"] = "Could not install BetterSteamTools: {0}",
-        ["BetterSteamTools {0} установлен в папку Steam: {1}"] = "BetterSteamTools {0} installed into the Steam folder: {1}",
-        ["BetterSteamTools установлен. Перезапустите Steam, чтобы добавленные игры появились в библиотеке."] = "BetterSteamTools installed. Restart Steam so added games appear in the library.",
-        ["Добавлено. Перезапустите Steam, чтобы игра появилась в библиотеке."] = "Added. Restart Steam so the game appears in the library.",
-        [LuaLoader.UnsupportedMessage] = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.",
-        ["Идёт откат Steam. Дождитесь завершения."] = "Steam rollback in progress. Please wait.",
-        ["Файл steam.cfg в папке Steam запрещает обновления. Удалите его и повторите."] = "steam.cfg in the Steam folder blocks updates. Delete it and try again.",
-        ["Поиск версии Steam, которую поддерживает BetterSteamTools…"] = "Looking up the Steam build BetterSteamTools supports…",
-        ["Поиск файлов Steam {0}…"] = "Locating Steam {0} files…",
-        ["Закрытие Steam…"] = "Closing Steam…",
-        ["Установка Steam {0}…"] = "Installing Steam {0}…",
-        ["Steam не установил версию {0} (сейчас {1}). Подробности в logs\\bootstrap_log.txt."] = "Steam did not install build {0} (now {1}). See logs\\bootstrap_log.txt.",
-        ["Steam откатан с {0} на {1}, обновления Steam отключены."] = "Steam rolled back from {0} to {1}; Steam updates are disabled.",
-        ["Не удалось вернуть {0}: {1}"] = "Could not restore {0}: {1}",
-        ["Steam не завершился за 45 секунд. Закройте Steam и повторите."] = "Steam did not exit within 45 seconds. Close Steam and try again.",
-        ["Откатить Steam"] = "Roll back Steam",
-        ["Вернуть обновления"] = "Allow updates",
-        ["Обновления Steam включены. Steam обновится при следующем запуске."] = "Steam updates enabled. Steam will update on its next start.",
-        ["Обновления Steam включены."] = "Steam updates enabled.",
-        ["FST закроет Steam, установит последнюю версию, которую поддерживает BetterSteamTools, и отключит обновления Steam (файл steam.cfg). Вернуть обновления можно здесь же. Продолжить?"] = "FST will close Steam, install the newest build BetterSteamTools supports and disable Steam updates (steam.cfg). You can allow updates again here. Continue?",
-        ["Установлен Steam {0}, обновления отключены."] = "Steam {0} installed, updates disabled.",
-        ["Не удалось откатить Steam: {0}"] = "Could not roll back Steam: {0}",
-        ["BetterSteamTools не поддерживает эту версию Steam"] = "BetterSteamTools does not support this Steam build",
-        ["Обновления Steam отключены FST"] = "Steam updates are disabled by FST",
-        ["Откатить Steam можно в окне FST."] = "You can roll Steam back in the FST window.",
-        ["Трекер BetterSteamTools не сообщил поддерживаемую версию Steam."] = "The BetterSteamTools tracker did not report a supported Steam build.",
-        ["Повреждён список файлов Steam."] = "The Steam file list is corrupted.",
-        ["Valve больше не раздаёт файлы этой версии Steam."] = "Valve no longer serves the files of this Steam build.",
-        ["Список файлов этой версии Steam не найден в архиве."] = "The file list of this Steam build was not found in the archive.",
-        ["Steam участвует в бета-тесте. Отключите бета-версию в настройках Steam и повторите."] = "Steam is enrolled in the beta. Leave the beta in Steam settings and try again.",
-        ["Обновление Steam не завершилось за 20 минут. Подробности в logs\\bootstrap_log.txt."] = "The Steam update did not finish within 20 minutes. See logs\\bootstrap_log.txt.",
-        ["Steam откатан с {0} на {1}; steam.cfg уже есть, обновления не отключены."] = "Steam rolled back from {0} to {1}; a steam.cfg already exists, updates were not disabled.",
-        ["Установлен Steam {0}; steam.cfg уже есть, обновления не отключены."] = "Steam {0} installed; a steam.cfg already exists, updates were not disabled.",
-        ["Не удалось вернуть steam.cfg: {0}"] = "Could not restore steam.cfg: {0}",
-        ["Нет связи с сервером. Проверьте интернет и повторите."] = "No connection to the server. Check the internet connection and try again.",
-        ["FST уже запущен. Откатите Steam кнопкой в окне FST."] = "FST is already running. Roll Steam back with the button in the FST window.",
-        ["Steam {0} установлен, но Lua-загрузчик не на месте. Подробности в логах."] = "Steam {0} installed, but the Lua loader is missing. See the logs.",
-        ["Архив BetterSteamTools превышает допустимый размер."] = "The BetterSteamTools archive is too large.",
-        ["Контрольная сумма архива BetterSteamTools не совпадает."] = "The BetterSteamTools archive checksum does not match."
-    };
-    static Localization()
-    {
-        // Stored log events from older FST builds keep their original loader name and still translate when the UI language changes.
-        foreach (var entry in English.Where(pair => pair.Key.Contains("BetterSteamTools", StringComparison.Ordinal)).ToArray())
-            English.TryAdd(entry.Key.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal), entry.Value.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal));
+        catalog = LoadCatalog(directories);
+        if (!catalog.Locales.ContainsKey(language))
+            language = "ru";
+        Changed?.Invoke();
     }
-    public static string T(string text)
+
+    public static string T(string text) => Translate(catalog, Language, text);
+    public static string F(string text, params object?[] values) => string.Format(CultureInfo.InvariantCulture, T(text), values.Select(v => v is string s ? T(s) : v).ToArray());
+
+    /// <summary>The store receives its labels from the same catalog as the desktop UI.</summary>
+    public static IReadOnlyDictionary<string, string> StoreTranslations
     {
-        if (English.TryGetValue(text, out var english))
-            return Language == "en" ? english : text;
-        if (Language == "ru")
+        get
         {
-            foreach (var pair in English)
-                if (pair.Value == text)
-                    return pair.Key;
+            var current = catalog;
+            var selected = Language;
+            return new ReadOnlyDictionary<string, string>(current.Locales.Values.SelectMany(locale => locale.Store.Keys).Distinct(StringComparer.Ordinal)
+                .ToDictionary(key => key, key => Translate(current, selected, key), StringComparer.Ordinal));
+        }
+    }
+
+    private static Locale Selected(Catalog current, string selected) => current.Locales.TryGetValue(selected, out var locale) ? locale : current.Locales["ru"];
+
+    private static string Translate(Catalog current, string selected, string text)
+    {
+        if (current.Sources.TryGetValue(text, out var source))
+        {
+            if (Selected(current, selected).Messages.TryGetValue(source, out var translated))
+                return translated;
+            if (current.Locales["en"].Messages.TryGetValue(source, out var english))
+                return english;
+            return source;
         }
         var colon = text.IndexOf(": ", StringComparison.Ordinal);
         if (colon > 0 && text[..colon].EndsWith("Exception", StringComparison.Ordinal))
-            return text[..(colon + 2)] + T(text[(colon + 2)..]);
+            return text[..(colon + 2)] + Translate(current, selected, text[(colon + 2)..]);
         return text;
     }
-    public static string F(string text, params object?[] values) => string.Format(CultureInfo.InvariantCulture, T(text), values.Select(v => v is string s ? T(s) : v).ToArray());
+
+    private static Catalog LoadCatalog(IEnumerable<string> directories)
+    {
+        var locales = new Dictionary<string, Locale>(StringComparer.OrdinalIgnoreCase);
+        var errors = new List<string>();
+        var assembly = typeof(Localization).Assembly;
+        foreach (var resource in assembly.GetManifestResourceNames().Where(name => name.StartsWith("Fst.Core.Locales.", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        {
+            using var stream = assembly.GetManifestResourceStream(resource)!;
+            var locale = ReadLocale(stream);
+            locales.Add(locale.Info.Code, locale);
+        }
+        // Preserve bundled labels for stored logs even when an external catalog overrides their translations.
+        var bundledSources = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var locale in locales.Values)
+            foreach (var pair in locale.Messages)
+                bundledSources.TryAdd(pair.Value, pair.Key);
+        using (var stream = assembly.GetManifestResourceStream("Fst.Core.LocalizationAliases.json")!)
+        using (var aliases = JsonDocument.Parse(stream))
+            foreach (var pair in aliases.RootElement.EnumerateObject())
+                foreach (var alias in pair.Value.EnumerateArray())
+                    bundledSources.TryAdd(alias.GetString()!, pair.Name);
+
+        foreach (var directory in directories.Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                if (!Directory.Exists(directory))
+                    continue;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var path in Directory.GetFiles(directory, "*.json").Order(StringComparer.Ordinal))
+                {
+                    try
+                    {
+                        using var stream = File.OpenRead(path);
+                        var locale = ReadLocale(stream);
+                        if (!seen.Add(locale.Info.Code))
+                            throw new InvalidDataException("Duplicate locale code in directory.");
+                        if (locales.TryGetValue(locale.Info.Code, out var bundled))
+                        {
+                            var messages = new Dictionary<string, string>(bundled.Messages, StringComparer.Ordinal);
+                            var store = new Dictionary<string, string>(bundled.Store, StringComparer.Ordinal);
+                            foreach (var pair in locale.Messages)
+                                messages[pair.Key] = pair.Value;
+                            foreach (var pair in locale.Store)
+                                store[pair.Key] = pair.Value;
+                            locale = locale with
+                            {
+                                Messages = messages,
+                                Store = store
+                            };
+                        }
+                        locales[locale.Info.Code] = locale;
+                    }
+                    catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or FormatException)
+                    {
+                        errors.Add(path + ": " + e.Message);
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                errors.Add(directory + ": " + e.Message);
+            }
+        }
+        // Stored events from older builds retain the old loader name.
+        foreach (var locale in locales.Values)
+            foreach (var pair in locale.Messages.Where(pair => pair.Key.Contains("BetterSteamTools", StringComparison.Ordinal)).ToArray())
+                locale.Messages.TryAdd(pair.Key.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal), pair.Value.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal));
+
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var key in locales.Values.SelectMany(locale => locale.Messages.Keys))
+            sources.TryAdd(key, key);
+        foreach (var pair in bundledSources)
+            sources.TryAdd(pair.Key, pair.Value);
+        // Resolve current control labels back to their English source on a runtime language switch.
+        foreach (var locale in locales.Values)
+            foreach (var pair in locale.Messages)
+                sources.TryAdd(pair.Value, pair.Key);
+        foreach (var pair in sources.Where(pair => pair.Key.Contains("BetterSteamTools", StringComparison.Ordinal)).ToArray())
+            sources.TryAdd(pair.Key.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal), pair.Value.Replace("BetterSteamTools", "OpenSteamTool", StringComparison.Ordinal));
+        return new Catalog(new ReadOnlyDictionary<string, Locale>(locales), new ReadOnlyDictionary<string, string>(sources),
+            Array.AsReadOnly(locales.Values.Select(locale => locale.Info).OrderBy(info => info.Code == "ru" ? 0 : info.Code == "en" ? 1 : 2).ThenBy(info => info.Code, StringComparer.Ordinal).ToArray()), errors.AsReadOnly());
+    }
+
+    private static Locale ReadLocale(Stream stream)
+    {
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("A locale must be a JSON object.");
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in root.EnumerateObject())
+            if (!fields.Add(property.Name) || property.Name is not ("code" or "name" or "steamLanguage" or "messages" or "store"))
+                throw new InvalidDataException("Unknown or duplicate locale field: " + property.Name);
+        string Required(string key)
+        {
+            if (!root.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new InvalidDataException("Missing locale field: " + key);
+            return value.GetString()!;
+        }
+        var code = Required("code").ToLowerInvariant();
+        if (!Regex.IsMatch(code, "^[a-z]{2,3}(-[a-z0-9]{2,8})*$", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Invalid locale code.");
+        var name = Required("name");
+        var steam = root.TryGetProperty("steamLanguage", out _) ? Required("steamLanguage") : "english";
+        if (!Regex.IsMatch(steam, "^[a-z]+$", RegexOptions.CultureInvariant))
+            throw new InvalidDataException("Invalid Steam language.");
+        Dictionary<string, string> ReadMessages(string section)
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!root.TryGetProperty(section, out var values))
+                return result;
+            if (values.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Invalid locale section: " + section);
+            foreach (var pair in values.EnumerateObject())
+            {
+                if (string.IsNullOrWhiteSpace(pair.Name) || pair.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(pair.Value.GetString()))
+                    throw new InvalidDataException("Empty or invalid translation: " + pair.Name);
+                var translated = pair.Value.GetString()!;
+                if (!FormatArguments(pair.Name).SetEquals(FormatArguments(translated)))
+                    throw new InvalidDataException("Translation placeholders differ: " + pair.Name);
+                if (!result.TryAdd(pair.Name, translated))
+                    throw new InvalidDataException("Duplicate translation: " + pair.Name);
+            }
+            return result;
+        }
+        var messages = ReadMessages("messages");
+        var store = ReadMessages("store");
+        foreach (var pair in store)
+            if (!messages.TryAdd(pair.Key, pair.Value))
+                throw new InvalidDataException("Translation appears in both sections: " + pair.Key);
+        return new Locale(new LanguageInfo(code, name, steam), messages, store);
+    }
+
+    private static HashSet<int> FormatArguments(string text)
+    {
+        _ = CompositeFormat.Parse(text);
+        var result = new HashSet<int>();
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != '{')
+                continue;
+            if (index + 1 < text.Length && text[index + 1] == '{')
+            {
+                index++;
+                continue;
+            }
+            var start = ++index;
+            while (index < text.Length && char.IsAsciiDigit(text[index]))
+                index++;
+            result.Add(int.Parse(text[start..index], CultureInfo.InvariantCulture));
+        }
+        return result;
+    }
 }

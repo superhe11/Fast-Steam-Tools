@@ -59,18 +59,18 @@ public sealed class BatchOperation(string jobId, string[] ids, TimeProvider? tim
             var current = appId == null ? ids.Length : Array.IndexOf(ids, appId) + 1;
             var detail = phase switch
             {
-                "preparing" => L.T("Установка Lua-загрузчика BetterSteamTools…"),
-                "downloading" => L.T("ожидание ответа Ryuu"),
-                "receiving" => L.F("получено {0} КБ", receivedBytes / 1024),
-                "stopping" => L.T("Завершение Steam перед установкой…"),
-                "installing" => L.T("Установка Lua и манифестов…"),
-                _ => L.T("Установлено. Steam перезапускается…")
+                "preparing" => L.T("Installing the BetterSteamTools Lua loader…"),
+                "downloading" => L.T("waiting for Ryuu"),
+                "receiving" => L.F("received {0} KB", receivedBytes / 1024),
+                "stopping" => L.T("Closing Steam before installation…"),
+                "installing" => L.T("Installing Lua and manifests…"),
+                _ => L.T("Installed. Restarting Steam…")
             };
-            var message = L.F("Приложение {0} из {1} · {2} · прошло {3} с", current, ids.Length, detail, elapsed);
+            var message = L.F("App {0} of {1} · {2} · {3} s elapsed", current, ids.Length, detail, elapsed);
             if (appId != null)
                 message += "\nAppID: " + appId;
             if (cancellation.IsCancellationRequested)
-                message += "\n" + L.T("Отмена запрошена. Текущая запись файлов будет завершена безопасно.");
+                message += "\n" + L.T("Cancellation requested. Any file writes in progress will finish safely.");
             return new(message, new(current, ids.Length, appId, phase, elapsed, receivedBytes),
                 phase != "restarting" && !cancellation.IsCancellationRequested, cancellation.IsCancellationRequested);
         }

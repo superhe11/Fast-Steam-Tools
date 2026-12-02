@@ -5,7 +5,7 @@ internal sealed class FilesForm : FstWindow
     private readonly ListBox entries = new() { BorderStyle = BorderStyle.None, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(11), ItemHeight = 30, IntegralHeight = false };
     private readonly Label location;
     private string folder = Settings.DataRoot;
-    public FilesForm() : base("fst / файлы", new Size(660, 540))
+    public FilesForm() : base("fst / files", new Size(660, 540))
     {
         location = UiTheme.Label("", new Rectangle(22, 68, 615, 35), 9, muted: true);
         Controls.Add(location);
@@ -13,13 +13,13 @@ internal sealed class FilesForm : FstWindow
         Controls.Add(card);
         entries.SetBounds(1, 1, 618, 326);
         card.Controls.Add(entries);
-        var back = UiTheme.Button("Назад", new Rectangle(20, 458, 190, 38));
+        var back = UiTheme.Button("Back", new Rectangle(20, 458, 190, 38));
         back.Click += (_, _) => { if (folder != Settings.DataRoot) { folder = Path.GetDirectoryName(folder)!; LoadFolder(); } };
         Controls.Add(back);
-        var copy = UiTheme.Button("Скопировать путь", new Rectangle(224, 458, 212, 38));
+        var copy = UiTheme.Button("Copy path", new Rectangle(224, 458, 212, 38));
         copy.Click += (_, _) => Clipboard.SetText(folder);
         Controls.Add(copy);
-        var open = UiTheme.Button("Открыть", new Rectangle(450, 458, 190, 38), true);
+        var open = UiTheme.Button("Open", new Rectangle(450, 458, 190, 38), true);
         open.Click += (_, _) => OpenSelected();
         Controls.Add(open);
         entries.DoubleClick += (_, _) => OpenSelected();
@@ -39,7 +39,7 @@ internal sealed class FilesForm : FstWindow
             foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(i => (i.Attributes & FileAttributes.ReparsePoint) == 0).OrderBy(i => i is not DirectoryInfo).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
                 entries.Items.Add(new FileEntry(item.FullName, item is DirectoryInfo));
         }
-        catch { location.Text = L.T("Не удалось прочитать файлы."); }
+        catch { location.Text = L.T("Could not read files."); }
     }
     private void OpenSelected()
     {
@@ -53,7 +53,7 @@ internal sealed class FilesForm : FstWindow
         }
         if (!new[] { ".json", ".jsonl", ".txt", ".log", ".lua", ".toml", ".vdf" }.Contains(Path.GetExtension(item.Path), StringComparer.OrdinalIgnoreCase))
         {
-            location.Text = L.T("Выберите текстовый файл или папку.");
+            location.Text = L.T("Select a text file or folder.");
             return;
         }
         try
@@ -65,6 +65,6 @@ internal sealed class FilesForm : FstWindow
             viewer.Controls.Add(new RichTextBox { Text = new string(buffer, 0, read), ReadOnly = true, DetectUrls = false, BorderStyle = BorderStyle.None, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10), Bounds = new Rectangle(20, 68, 780, 512), WordWrap = false });
             viewer.ShowDialog(this);
         }
-        catch { location.Text = L.T("Не удалось прочитать файлы."); }
+        catch { location.Text = L.T("Could not read files."); }
     }
 }

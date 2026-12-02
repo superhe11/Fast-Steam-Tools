@@ -34,7 +34,7 @@ public sealed class RyuuClient : IDisposable
         if (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
             throw new RyuuAuthException();
         if (!root.TryGetProperty("username", out var username) || string.IsNullOrWhiteSpace(username.GetString()))
-            throw new InvalidDataException("Ryuu вернул неполный ответ авторизации.");
+            throw new InvalidDataException("Ryuu returned an incomplete authentication response.");
         return new(username.GetString()!, root.TryGetProperty("premium", out var premium) && premium.ValueKind == JsonValueKind.True);
     }
 
@@ -86,9 +86,9 @@ public sealed class RyuuClient : IDisposable
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         await CheckResponse(response, ct);
         if (response.Content.Headers.ContentType?.MediaType?.Contains("html") == true)
-            throw new InvalidDataException("Ryuu вернул страницу вместо архива.");
+            throw new InvalidDataException("Ryuu returned a page instead of an archive.");
         if (response.Content.Headers.ContentType?.MediaType?.Contains("json") == true)
-            throw new InvalidDataException("Ryuu вернул ответ API вместо ZIP. Файлы игры могут быть недоступны.");
+            throw new InvalidDataException("Ryuu returned an API response instead of a ZIP. Game files may be unavailable.");
         received?.Invoke(0);
         using var input = await response.Content.ReadAsStreamAsync(ct);
         using var output = File.Create(target);
@@ -98,7 +98,7 @@ public sealed class RyuuClient : IDisposable
         while ((read = await input.ReadAsync(buffer, ct)) > 0)
         {
             if ((total += read) > 256L * 1024 * 1024)
-                throw new InvalidDataException("Загрузка слишком большая.");
+                throw new InvalidDataException("Download exceeds the size limit.");
             await output.WriteAsync(buffer.AsMemory(0, read), ct);
             received?.Invoke(total);
         }
@@ -120,7 +120,7 @@ public sealed class RyuuClient : IDisposable
         {
             return JsonDocument.Parse(output.ToArray());
         }
-        catch (JsonException) { throw new InvalidDataException("Ryuu вернул неверный ответ авторизации. Попробуйте позже."); }
+        catch (JsonException) { throw new InvalidDataException("Ryuu returned an invalid authentication response. Try again later."); }
     }
     private static Task CheckResponse(HttpResponseMessage response, CancellationToken ct)
     {
@@ -129,7 +129,7 @@ public sealed class RyuuClient : IDisposable
         if ((int)response.StatusCode == 429)
             throw new RyuuLimitException();
         if (response.StatusCode == HttpStatusCode.NotFound)
-            throw new InvalidOperationException("В Ryuu нет файлов для этой игры или маршрут сервиса изменился.");
+            throw new InvalidOperationException("Ryuu has no files for this game, or its API has changed.");
         if ((int)response.StatusCode is >= 300 and < 400)
             throw new RyuuAuthException();
         if (!response.IsSuccessStatusCode)
@@ -143,9 +143,9 @@ public sealed record RyuuIdentity(string Username, bool Premium);
 public sealed record RyuuLogin(string AuthKey, RyuuIdentity Identity);
 public sealed class RyuuAuthException : Exception
 {
-    public RyuuAuthException() : base("Требуется подключение Ryuu. Откройте «Подключить Ryuu» в меню FST.") { }
+    public RyuuAuthException() : base("Ryuu connection required. Choose Connect Ryuu from the FST menu.") { }
 }
 public sealed class RyuuLimitException : Exception
 {
-    public RyuuLimitException() : base("Ryuu временно ограничил запросы или достигнут лимит скачиваний. Попробуйте позже.") { }
+    public RyuuLimitException() : base("Ryuu request or download limit reached. Try again later.") { }
 }

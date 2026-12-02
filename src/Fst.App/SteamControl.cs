@@ -14,7 +14,7 @@ public static class SteamControl
     {
         var current = Interlocked.CompareExchange(ref operation, kind, 0);
         if (current != 0)
-            throw new InvalidOperationException(current == Rollback ? "Идёт откат Steam. Дождитесь завершения." : "Установка уже идёт. Дождитесь завершения.");
+            throw new InvalidOperationException(current == Rollback ? "Steam rollback in progress. Please wait." : "An installation is already in progress. Please wait.");
     }
     public static void End() => Volatile.Write(ref operation, 0);
     public static void EnsureDebugMarker(Settings settings)
@@ -30,10 +30,10 @@ public static class SteamControl
     {
         // A restart in the middle of a rollback would start an un-pinned Steam that updates itself.
         if (DowngradeActive)
-            throw new InvalidOperationException("Идёт откат Steam. Дождитесь завершения.");
+            throw new InvalidOperationException("Steam rollback in progress. Please wait.");
         var exe = Path.Combine(settings.SteamRoot, "steam.exe");
         if (!File.Exists(exe))
-            throw new FileNotFoundException("steam.exe не найден.");
+            throw new FileNotFoundException("steam.exe was not found.");
         EnsureDebugMarker(settings);
         await ShutdownAsync(exe, TimeSpan.FromSeconds(45));
         Start(exe);
@@ -42,14 +42,14 @@ public static class SteamControl
     {
         var exe = Path.Combine(settings.SteamRoot, "steam.exe");
         if (!File.Exists(exe))
-            throw new FileNotFoundException("steam.exe не найден.");
-        return ShutdownAsync(exe, TimeSpan.FromSeconds(45), L.T("Не удалось завершить Steam. Закройте его и повторите установку."));
+            throw new FileNotFoundException("steam.exe was not found.");
+        return ShutdownAsync(exe, TimeSpan.FromSeconds(45), L.T("Steam could not be stopped. Close it and retry installation."));
     }
     internal static void StartAfterBatch(Settings settings)
     {
         var exe = Path.Combine(settings.SteamRoot, "steam.exe");
         if (!File.Exists(exe))
-            throw new FileNotFoundException("steam.exe не найден.");
+            throw new FileNotFoundException("steam.exe was not found.");
         EnsureDebugMarker(settings);
         Start(exe);
     }
@@ -61,7 +61,7 @@ public static class SteamControl
         while (DateTime.UtcNow < deadline && Running(exe))
             await Task.Delay(500, ct);
     }
-    private static async Task ShutdownAsync(string exe, TimeSpan timeout, string failure = "Steam не завершился за 45 секунд. Файлы установлены; перезапустите Steam вручную.")
+    private static async Task ShutdownAsync(string exe, TimeSpan timeout, string failure = "Steam did not exit within 45 seconds. Files are installed; restart Steam manually.")
     {
         if (!Running(exe))
             return;
@@ -73,7 +73,7 @@ public static class SteamControl
 
     /// <summary>Puts loader DLLs set aside by a rollback back into the Steam folder, also after FST was killed mid-rollback.</summary>
     public static void RecoverLoader() => LoaderRecovery.Recover(Path.Combine(Settings.DataRoot, "loader-aside"),
-        (file, error) => JobService.Log("Не удалось вернуть {0}: {1}", file, error.Message));
+        (file, error) => JobService.Log("Could not restore {0}: {1}", file, error.Message));
 
     /// <summary>
     /// Installs the newest stable Steam build BetterSteamTools supports and blocks Steam self-updates with steam.cfg.
@@ -101,27 +101,27 @@ public static class SteamControl
         try
         {
             if (!File.Exists(exe))
-                throw new FileNotFoundException("steam.exe не найден.");
+                throw new FileNotFoundException("steam.exe was not found.");
             if (SteamDowngrade.UpdatesBlocked(root) && !SteamDowngrade.UpdatesBlockedByFst(root))
-                throw new InvalidOperationException("Файл steam.cfg в папке Steam запрещает обновления. Удалите его и повторите.");
+                throw new InvalidOperationException("steam.cfg in the Steam folder blocks updates. Delete it and try again.");
             // A beta client asks for steam_client_publicbeta_win64, which the pinned stable manifest does not cover.
             if (File.Exists(Path.Combine(root, "package", "beta")))
-                throw new InvalidOperationException("Steam участвует в бета-тесте. Отключите бета-версию в настройках Steam и повторите.");
+                throw new InvalidOperationException("Steam is enrolled in the beta. Leave the beta in Steam settings and try again.");
             using var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All }) { Timeout = TimeSpan.FromMinutes(1) };
-            Report(L.T("Поиск версии Steam, которую поддерживает BetterSteamTools…"));
+            Report(L.T("Looking up the Steam build BetterSteamTools supports…"));
             var target = await SteamDowngrade.SupportedStableAsync(client, ct);
             var installed = SteamDowngrade.InstalledVersion(root);
-            Report(L.F("Поиск файлов Steam {0}…", target));
+            Report(L.F("Locating Steam {0} files…", target));
             var manifest = await SteamDowngrade.FindManifestAsync(target, client, ct);
             await using var mirror = new PackageMirror(manifest, client);
-            Report(L.T("Закрытие Steam…"));
-            await ShutdownAsync(exe, TimeSpan.FromSeconds(45), "Steam не завершился за 45 секунд. Закройте Steam и повторите.");
+            Report(L.T("Closing Steam…"));
+            await ShutdownAsync(exe, TimeSpan.FromSeconds(45), "Steam did not exit within 45 seconds. Close Steam and try again.");
             stopped = true;
             // FST's own update block would stop the bootstrapper from installing anything; it is put back if the rollback fails.
             hadFstBlock = SteamDowngrade.AllowUpdates(root);
             // Keep BetterSteamTools out of the bootstrapper run: its dialogs for the old build would block the update.
             LoaderRecovery.SetAside(root, aside);
-            Report(L.F("Установка Steam {0}…", target));
+            Report(L.F("Installing Steam {0}…", target));
             var update = new ProcessStartInfo(exe) { UseShellExecute = false };
             foreach (var arg in new[] { "-forcesteamupdate", "-forcepackagedownload", "-overridepackageurl", mirror.Url, "-exitsteam" })
                 update.ArgumentList.Add(arg);
@@ -132,13 +132,13 @@ public static class SteamControl
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
             await WaitForExitAsync(exe, TimeSpan.FromMinutes(20), ct);
             if (Running(exe))
-                throw new InvalidOperationException("Обновление Steam не завершилось за 20 минут. Подробности в logs\\bootstrap_log.txt.");
+                throw new InvalidOperationException("The Steam update did not finish within 20 minutes. See logs\\bootstrap_log.txt.");
             var now = SteamDowngrade.InstalledVersion(root);
             if (now != target)
-                throw new InvalidOperationException(L.F("Steam не установил версию {0} (сейчас {1}). Подробности в logs\\bootstrap_log.txt.", target, now ?? "?"));
+                throw new InvalidOperationException(L.F("Steam did not install build {0} (now {1}). See logs\\bootstrap_log.txt.", target, now ?? "?"));
             var blocked = SteamDowngrade.BlockUpdates(root);
             succeeded = true;
-            JobService.Log(blocked ? "Steam откатан с {0} на {1}, обновления Steam отключены." : "Steam откатан с {0} на {1}; steam.cfg уже есть, обновления не отключены.", installed ?? "?", target);
+            JobService.Log(blocked ? "Steam rolled back from {0} to {1}; Steam updates are disabled." : "Steam rolled back from {0} to {1}; a steam.cfg already exists, updates were not disabled.", installed ?? "?", target);
             return new(target, blocked);
         }
         finally
@@ -151,7 +151,7 @@ public static class SteamControl
                 {
                     SteamDowngrade.BlockUpdates(root);
                 }
-                catch (Exception e) { JobService.Log("Не удалось вернуть steam.cfg: {0}", e.Message); }
+                catch (Exception e) { JobService.Log("Could not restore steam.cfg: {0}", e.Message); }
             End();
             if (stopped && File.Exists(exe) && !Running(exe))
                 try

@@ -105,3 +105,5 @@ bash tools/Build-Linux.sh
 Для сборки RPM на Fedora установите `rpm-build` и после сборки для Linux выполните `bash tools/Build-Fedora.sh`.
 
 Готовые файлы появятся в `release/`.
+
+Для разработчиков: [добавление и загрузка языков](docs/LOCALIZATION.ru.md).

@@ -24,10 +24,9 @@ internal static class Program
                 instance = new FileStream(Path.Combine(Settings.DataRoot, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
             catch (IOException) { if (!args.Contains("--background")) File.WriteAllText(Path.Combine(Settings.DataRoot, "activate"), Guid.NewGuid().ToString()); return 0; }
-            AppBuilder.Configure<DesktopApp>().UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime(args);
-            return 0;
+            return AppBuilder.Configure<DesktopApp>().UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime(args);
         }
-        catch (Exception e) { JobService.Log("Сбой FST: {0}", e.GetType().Name + ": " + L.T(e.Message)); return 1; }
+        catch (Exception e) { JobService.Log("FST error: {0}", e.GetType().Name + ": " + L.T(e.Message)); return 1; }
         finally { instance?.Dispose(); }
     }
 }

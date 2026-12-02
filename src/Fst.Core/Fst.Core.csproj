@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="LocalizationAliases.json" LogicalName="Fst.Core.LocalizationAliases.json" />
+    <EmbeddedResource Include="Locales/*.json" LogicalName="Fst.Core.Locales.%(Filename)%(Extension)" />
     <PackageReference Include="Tomlyn" Version="2.10.1" />
     <EmbeddedResource Include="../../packaging/linux/LICENSES/Tomlyn-BSD-2-Clause.txt" LogicalName="Fst.Core.Licenses.Tomlyn.txt" />
     <EmbeddedResource Include="SteamCompatibility/pattern/steamclient/*.toml" LogicalName="Fst.Core.Compatibility.pattern.steamclient.%(Filename)%(Extension)" />

@@ -129,10 +129,10 @@ public static class SecretStore
         {
             var result = ProcessRunner.CaptureAsync("secret-tool", ["store", "--label=Fast Steam Tools / Ryuu", "application", "fst", "service", "ryuu"], secret).GetAwaiter().GetResult();
             if (result.Code != 0)
-                throw new CredentialStorageException(L.T("Разблокируйте системное хранилище ключей."));
+                throw new CredentialStorageException(L.T("Unlock the system keyring."));
         }
-        catch (System.ComponentModel.Win32Exception) { throw new CredentialStorageException(L.T("Установите libsecret и запустите хранилище Secret Service.")); }
-        catch (OperationCanceledException) { throw new CredentialStorageException(L.T("Разблокируйте системное хранилище ключей.")); }
+        catch (System.ComponentModel.Win32Exception) { throw new CredentialStorageException(L.T("Install libsecret and start a Secret Service keyring.")); }
+        catch (OperationCanceledException) { throw new CredentialStorageException(L.T("Unlock the system keyring.")); }
     }
     public static void Delete()
     {
@@ -140,7 +140,7 @@ public static class SecretStore
         {
             var result = ProcessRunner.CaptureAsync("secret-tool", ["clear", "application", "fst", "service", "ryuu"]).GetAwaiter().GetResult();
             if (result.Code > 1)
-                throw new IOException(L.T("Не удалось удалить ключ из хранилища."));
+                throw new IOException(L.T("Could not remove the key from the keyring."));
         }
         catch (System.ComponentModel.Win32Exception) { }
     }
@@ -169,7 +169,7 @@ public static class SteamControl
     public static void EnsureDebugMarker(Settings settings)
     {
         if (!File.Exists(Path.Combine(settings.SteamRoot, "steam.sh")))
-            throw new IOException(L.T("Выберите папку Steam с steam.sh."));
+            throw new IOException(L.T("Select the Steam folder containing steam.sh."));
         var marker = Path.Combine(settings.SteamRoot, ".cef-enable-remote-debugging");
         if (File.Exists(marker) || Directory.Exists(marker) || new FileInfo(marker).LinkTarget != null)
             return;
@@ -196,13 +196,13 @@ public static class SteamControl
             {
                 await shutdown.WaitForExitAsync(timeout.Token);
             }
-            catch (OperationCanceledException) { throw new IOException(L.T("Не удалось завершить Steam. Закройте его и повторите установку.")); }
+            catch (OperationCanceledException) { throw new IOException(L.T("Steam could not be stopped. Close it and retry installation.")); }
         }
         var until = DateTime.UtcNow.AddSeconds(45);
         while (SteamRunning())
         {
             if (DateTime.UtcNow >= until)
-                throw new IOException(L.T("Steam не завершился за 45 секунд. Закройте Steam и повторите."));
+                throw new IOException(L.T("Steam did not exit within 45 seconds. Close Steam and try again."));
             await Task.Delay(500);
         }
     }
@@ -210,7 +210,7 @@ public static class SteamControl
     internal static void RequireStopped()
     {
         if (OperatingSystem.IsLinux() && SteamRunning())
-            throw new IOException(L.T("Перед установкой завершите Steam."));
+            throw new IOException(L.T("Close Steam before installing."));
     }
 
     public static void Start(Settings settings)

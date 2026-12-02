@@ -18,13 +18,13 @@ public static class SlsBackend
     public static void RequireReady(Settings settings)
     {
         if (!File.Exists(settings.SlsLibrary))
-            throw new IOException(L.T("Установите SLSsteam и выберите SLSsteam.so в каталогах."));
+            throw new IOException(L.T("Install SLSsteam and select SLSsteam.so in Folders."));
         if (!File.Exists(settings.LumaLibrary))
-            throw new IOException(L.T("Установите lumalinux и выберите liblumalinux.so в каталогах."));
+            throw new IOException(L.T("Install lumalinux and select liblumalinux.so in Folders."));
         if (!File.Exists(LumaBackend.FindTool(settings)))
-            throw new IOException(L.T("Не найден steamidra_lite.py. Обновите lumalinux или выберите инструмент в каталогах."));
+            throw new IOException(L.T("steamidra_lite.py was not found. Update lumalinux or select the tool in Folders."));
         if (!File.Exists(Path.Combine(settings.SteamRoot, "steam.sh")))
-            throw new IOException(L.T("Выберите папку Steam с steam.sh."));
+            throw new IOException(L.T("Select the Steam folder containing steam.sh."));
         Parse(settings.SlsConfig);
         LoadOwned(settings);
     }
@@ -85,7 +85,7 @@ public static class SlsBackend
         var begin = text.IndexOf(Begin, StringComparison.Ordinal);
         var end = text.IndexOf(End, StringComparison.Ordinal);
         if ((begin < 0) != (end < 0) || end >= 0 && end < begin || begin >= 0 && text.IndexOf(Begin, begin + Begin.Length, StringComparison.Ordinal) >= 0 || end >= 0 && text.IndexOf(End, end + End.Length, StringComparison.Ordinal) >= 0)
-            throw new InvalidDataException(L.T("Повреждён блок FST в keys.txt. Файл сохранён без изменений."));
+            throw new InvalidDataException(L.T("The FST block in keys.txt is malformed. The file was preserved."));
         // Import old FST ownership once; no longer reconstruct depot keys or
         // manifest pins from Lua during normal installation/removal.
         if (begin >= 0)

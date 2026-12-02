@@ -10,7 +10,7 @@ public static class BatchInstaller
     public static string[] Validate(string[] ids)
     {
         if (ids.Length is < 1 or > 200)
-            throw new InvalidDataException(L.T("Бандл должен содержать от 1 до 200 приложений."));
+            throw new InvalidDataException(L.T("A bundle must contain between 1 and 200 apps."));
         foreach (var id in ids)
             ManifestInstaller.ValidateAppId(id);
         return ids.Distinct(StringComparer.Ordinal).ToArray();
@@ -75,9 +75,9 @@ public static class BatchInstaller
                     results[id] = new(id, false, message);
                     foreach (var (remainingId, _) in archives)
                         results.TryAdd(remainingId, new(remainingId, false,
-                            L.T("Установка пропущена: бандл остановлен из-за неполного отката.")));
+                            L.T("Installation skipped: the batch stopped because rollback was incomplete.")));
                     return new(ids.Select(appId => results[appId]).ToArray(),
-                        L.F("Бандл остановлен. Steam оставлен закрытым. {0}", message));
+                        L.F("Batch stopped. Steam has been left closed. {0}", message));
                 }
                 catch (Exception e) { results[id] = new(id, false, error(e)); }
             }
@@ -97,7 +97,7 @@ public static class BatchInstaller
         BatchResult Cancelled(string? lifecycleError = null)
         {
             foreach (var id in ids)
-                results.TryAdd(id, new(id, false, L.T("Установка пропущена: бандл отменён.")));
+                results.TryAdd(id, new(id, false, L.T("Installation skipped: the batch was cancelled.")));
             return new(ids.Select(id => results[id]).ToArray(), lifecycleError, true);
         }
     }

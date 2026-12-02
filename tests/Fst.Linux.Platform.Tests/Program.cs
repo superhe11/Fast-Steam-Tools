@@ -49,6 +49,14 @@ void AtomicWrite(string path, byte[]? bytes)
 try
 {
     Directory.CreateDirectory(Settings.DataRoot);
+    var localeJobs = new JobService(new Settings { SteamRoot = Path.Combine(sandbox, "locale-steam") }, new RyuuSession(loadSaved: false), _ => { }, () => { });
+    Localization.Language = "be";
+    using (var empty = JsonDocument.Parse("{}"))
+    {
+        var status = JsonSerializer.SerializeToElement(localeJobs.Dispatch("status", empty.RootElement));
+        Check(status.GetProperty("language").GetString() == "be" && status.GetProperty("translations").GetProperty("Connect Ryuu").GetString() == "Падключыць Ryuu", "Linux bridge exports the selected locale to the store");
+    }
+    Localization.Language = "ru";
     var config = Path.Combine(sandbox, "config.yaml");
     var keys = Path.Combine(sandbox, "keys.txt");
     var lua = Path.Combine(sandbox, "440.lua");
@@ -228,7 +236,7 @@ try
         Check(successful.SequenceEqual(ids.TakeWhile(id => id != "30")) &&
             interrupted.Items.Where(item => item.Installed).Select(item => item.AppId).SequenceEqual(successful), "incomplete rollback preserves earlier successes in the batch report");
         Check(interrupted.Items.Select(item => item.AppId).SequenceEqual(ids) &&
-            interrupted.Items.Single(item => item.AppId == "40").Error == Localization.T("Установка пропущена: бандл остановлен из-за неполного отката."), "unattempted apps are reported as skipped after incomplete rollback");
+            interrupted.Items.Single(item => item.AppId == "40").Error == Localization.T("Installation skipped: the batch stopped because rollback was incomplete."), "unattempted apps are reported as skipped after incomplete rollback");
         Check(interrupted.LifecycleError?.Contains(recoveryDirectory!) == true &&
             File.Exists(Path.Combine(recoveryDirectory!, "rollback-errors.json")), "fatal batch result includes the backup path and retains recovery diagnostics");
     }

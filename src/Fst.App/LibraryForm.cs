@@ -22,13 +22,13 @@ internal sealed class LibraryForm : FstWindow
     private LuaEntry[] entries = [];
     private readonly Dictionary<string, string> names = new();
     private readonly CancellationTokenSource lifetime = new();
-    public LibraryForm(Settings settings) : base("fst / добавленные lua", new Size(660, 540))
+    public LibraryForm(Settings settings) : base("fst / added lua", new Size(660, 540))
     {
         this.settings = settings;
-        Controls.Add(UiTheme.Label("Поиск по AppID или названию", new Rectangle(22, 64, 618, 22), 9, muted: true));
+        Controls.Add(UiTheme.Label("Search by AppID or name", new Rectangle(22, 64, 618, 22), 9, muted: true));
         search = UiTheme.Input("", new Rectangle(20, 91, 406, 40));
         Controls.Add(search);
-        var selectAll = UiTheme.Button("Выбрать все", new Rectangle(440, 91, 200, 40));
+        var selectAll = UiTheme.Button("Select all", new Rectangle(440, 91, 200, 40));
         selectAll.Click += (_, _) => { for (var i = 0; i < list.Items.Count; i++) list.SetSelected(i, true); };
         Controls.Add(selectAll);
         var card = UiTheme.Card(new Rectangle(20, 145, 620, 293));
@@ -40,13 +40,13 @@ internal sealed class LibraryForm : FstWindow
         status = UiTheme.Label("", new Rectangle(22, 458, 385, 60), 9, muted: true);
         Controls.Add(status);
         search.TextChanged += (_, _) => ApplyFilter();
-        var remove = UiTheme.Button("Удалить выбранные", new Rectangle(428, 458, 212, 38));
+        var remove = UiTheme.Button("Delete selected", new Rectangle(428, 458, 212, 38));
         Controls.Add(remove);
         remove.Click += (_, _) =>
         {
             if (JobService.InstallationActive)
             {
-                status.Text = L.T("Дождитесь окончания установки.");
+                status.Text = L.T("Wait for the installation to finish.");
                 return;
             }
             var selected = list.SelectedItems.Cast<LuaEntry>().ToArray();
@@ -64,8 +64,8 @@ internal sealed class LibraryForm : FstWindow
                 catch { failed++; }
             }
             Reload();
-            status.Text = failed == 0 ? L.F("Удалено: {0}. Перезапустите Steam.", removed) : L.F("Удалено: {0}; ошибок: {1}.", removed, failed);
-            JobService.Log("Удалено Lua: {0}", removed);
+            status.Text = failed == 0 ? L.F("Removed: {0}. Restart Steam.", removed) : L.F("Removed: {0}; failed: {1}.", removed, failed);
+            JobService.Log("Lua scripts removed: {0}", removed);
         };
         list.SelectedIndexChanged += (_, _) => UpdateCount();
         list.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.A) { for (var i = 0; i < list.Items.Count; i++) list.SetSelected(i, true); e.Handled = true; e.SuppressKeyPress = true; } };
@@ -99,7 +99,7 @@ internal sealed class LibraryForm : FstWindow
         finally { list.EndUpdate(); }
         UpdateCount();
     }
-    private void UpdateCount() => status.Text = list.Items.Count == 0 ? L.T("Lua не найдены") : L.F("Добавлено: {0} · выбрано: {1}", list.Items.Count, list.SelectedItems.Count);
+    private void UpdateCount() => status.Text = list.Items.Count == 0 ? L.T("No Lua scripts found") : L.F("Added: {0} · selected: {1}", list.Items.Count, list.SelectedItems.Count);
     internal void SelectForPreview()
     {
         if (entries.Length > 0)
@@ -140,7 +140,7 @@ internal sealed class LibraryForm : FstWindow
                 await gate.WaitAsync(lifetime.Token);
                 try
                 {
-                    var content = await http.GetStringAsync("https://store.steampowered.com/api/appdetails?appids=" + entry.AppId + "&filters=basic&l=" + (L.Language == "en" ? "english" : "russian"), lifetime.Token);
+                    var content = await http.GetStringAsync("https://store.steampowered.com/api/appdetails?appids=" + entry.AppId + "&filters=basic&l=" + L.SteamLanguage, lifetime.Token);
                     using var json = System.Text.Json.JsonDocument.Parse(content);
                     if (json.RootElement.TryGetProperty(entry.AppId, out var app) && app.TryGetProperty("data", out var data) && data.TryGetProperty("name", out var name))
                         if (!IsDisposed)

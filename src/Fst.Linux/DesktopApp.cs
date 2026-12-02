@@ -2,12 +2,14 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Fst.App;
 using Fst.Core;
 using System.Text.Json;
@@ -30,6 +32,7 @@ public sealed partial class DesktopApp : Application
     private readonly CancellationTokenSource stopping = new();
     private bool exiting;
     private bool preview;
+    private bool preferencesOpen;
     private readonly Dictionary<Window, Action> translations = new();
     private TextBlock account = null!, steam = null!, backend = null!;
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -39,9 +42,16 @@ public sealed partial class DesktopApp : Application
             return;
         lifetime = desktop;
         lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-batch") == true;
+        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-batch" or "--preview-settings") == true;
         settings = Settings.Load();
+        L.Reload(Path.Combine(AppContext.BaseDirectory, "locales"), Path.Combine(Settings.DataRoot, "locales"));
         L.Language = desktop.Args?.Contains("--preview-en") == true ? "en" : settings.Language;
+        foreach (var error in L.LoadErrors)
+            try
+            {
+                JobService.Log("Could not load locale: {0}", error);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         // secret-tool may block on a locked keyring, so the saved key is loaded in the background below.
         session = new RyuuSession(loadSaved: false);
         jobs = new(settings, session, Notify, () => Dispatcher.UIThread.Post(OpenConnection));
@@ -59,7 +69,7 @@ public sealed partial class DesktopApp : Application
                 }
                 catch (Exception e)
                 {
-                    JobService.Log("Ошибка внедрения интерфейса: {0}", e.Message);
+                    JobService.Log("Store UI injection failed: {0}", e.Message);
                 }
             });
         }
@@ -97,7 +107,7 @@ public sealed partial class DesktopApp : Application
                 }
                 catch (Exception e)
                 {
-                    JobService.Log("Ошибка загрузки сохранённого подключения Ryuu: {0}", e.Message);
+                    JobService.Log("Could not load the saved Ryuu connection: {0}", e.Message);
                 }
 
                 Dispatcher.UIThread.Post(UpdateMain);
@@ -109,14 +119,19 @@ public sealed partial class DesktopApp : Application
                 catch (OperationCanceledException) { }
                 catch (Exception e)
                 {
-                    JobService.Log("Ошибка поддержки подключения Ryuu: {0}", e.Message);
+                    JobService.Log("Ryuu connection upkeep failed: {0}", e.Message);
                 }
             });
         }
-        JobService.Log("FST запущен. Источник: Ryuu. Подключение хранится в системном хранилище ключей.");
+        JobService.Log("FST started. Source: Ryuu. Connection stored in the system keyring.");
         if (preview)
             DispatcherTimer.RunOnce(() =>
         {
+            if (desktop.Args?.Contains("--preview-settings") == true)
+            {
+                PreviewSettings();
+                return;
+            }
             if (desktop.Args?.Contains("--preview-batch") == true)
             {
                 PreviewBatch();
@@ -177,20 +192,32 @@ public sealed partial class DesktopApp : Application
     }
     private Control Frame(Window window, Control body)
     {
-        var header = Row(Text("F.  Fast Steam Tools", 16), Row(Button(L.Language == "ru" ? "RU / en" : "ru / EN", () => L.Language = L.Language == "ru" ? "en" : "ru"), Button("×", window.Close), "*,28"), "*,124");
-        header.PointerPressed += (_, e) => { if (e.Source is TextBlock && e.GetCurrentPoint(window).Properties.IsLeftButtonPressed) window.BeginMoveDrag(e); };
+        var heading = Text("F.  Fast Steam Tools", 16);
+        var preferences = Button("⚙", OpenPreferences);
+        preferences.Name = "SettingsButton";
+        preferences.FontSize = 20;
+        preferences.Padding = new Thickness(0);
+        preferences.IsEnabled = window != main || !preferencesOpen;
+        ToolTip.SetTip(preferences, L.T("Settings"));
+        Avalonia.Automation.AutomationProperties.SetName(preferences, L.T("Settings"));
+        var header = Row(heading, Row(preferences, Button("×", window.Close), "38,28"), "*,80");
+        heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(window).Properties.IsLeftButtonPressed) window.BeginMoveDrag(e); };
         var grid = new Grid { RowDefinitions = new RowDefinitions("42,*"), Margin = new Thickness(20), RowSpacing = 14 };
         grid.Children.Add(header);
         Grid.SetRow(body, 1);
         grid.Children.Add(body);
         if (translations.Remove(window, out var previous))
             L.Changed -= previous;
+        else
+            window.Closed += (_, _) => { if (translations.Remove(window, out var handler)) L.Changed -= handler; };
         Action translate = () => Dispatcher.UIThread.Post(() =>
         {
+            ToolTip.SetTip(preferences, L.T("Settings"));
+            Avalonia.Automation.AutomationProperties.SetName(preferences, L.T("Settings"));
             foreach (var control in grid.GetLogicalDescendants().OfType<Control>())
             {
                 if (control is Button b && b.Content is string label)
-                    b.Content = label is "RU / en" or "ru / EN" ? (L.Language == "ru" ? "RU / en" : "ru / EN") : L.T(label);
+                    b.Content = L.T(label);
                 else if (control is TextBlock text)
                     text.Text = L.T(text.Text ?? "");
                 else if (control is CheckBox check && check.Content is string value)
@@ -199,7 +226,6 @@ public sealed partial class DesktopApp : Application
         });
         translations[window] = translate;
         L.Changed += translate;
-        window.Closed += (_, _) => { if (translations.Remove(window, out var handler)) L.Changed -= handler; };
         return new Border { BorderBrush = Brush.Parse("#3e3e3b"), BorderThickness = new Thickness(1), Child = grid };
     }
     private Window CreateMain()
@@ -214,30 +240,58 @@ public sealed partial class DesktopApp : Application
         account = Text("", 20);
         steam = Text("", 15);
         backend = Text("", 11, true);
-        var first = Card(Row(account, Button("Подключение", OpenConnection, true)));
+        var first = Card(Row(account, Button("Connection", OpenConnection, true)));
         first.MinHeight = 96;
-        var second = Card(Row(steam, Button("Перезапустить", () => RunUi(async () => { using var lease = jobs.BeginMaintenance(); await SteamControl.RestartAsync(settings); }))));
+        var second = Card(Row(steam, Button("Restart", () => RunUi(async () => { using var lease = jobs.BeginMaintenance(); await SteamControl.RestartAsync(settings); }))));
         second.MinHeight = 96;
-        var startup = new CheckBox { Content = L.T("Запускать при входе в систему"), IsChecked = Startup.Enabled };
+        var startup = new CheckBox { Content = L.T("Start at login"), IsChecked = Startup.Enabled };
         startup.IsCheckedChanged += (_, _) => RunUi(() => { Startup.Set(startup.IsChecked == true); return Task.CompletedTask; });
-        var restart = new CheckBox { Content = L.T("Запускать Steam после добавления игры"), IsChecked = settings.RestartAfterInstall };
-        ToolTip.SetTip(restart, L.T("Перед добавлением игры Steam будет закрыт."));
+        var restart = new CheckBox { Content = L.T("Start Steam after adding a game"), IsChecked = settings.RestartAfterInstall };
+        ToolTip.SetTip(restart, L.T("Steam will be closed before adding a game."));
         restart.IsCheckedChanged += (_, _) => { settings.RestartAfterInstall = restart.IsChecked == true; settings.Save(); };
-        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Каталоги", OpenPaths), Button("Логи", OpenLogs), "*,*"), Row(Button("Добавленные Lua", OpenLibrary), Button("Удалить FST", OpenUninstall), "*,*"));
+        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"));
         window.Content = Frame(window, content);
         UpdateMain();
     }
     private void RebuildMain()
     {
         if (main != null)
-            SetMainContent(main);
+        {
+            if (preferencesOpen)
+                SetPreferencesContent(main);
+            else
+                SetMainContent(main);
+        }
+    }
+    private void OpenPreferences()
+    {
+        preferencesOpen = true;
+        RebuildMain();
+        main!.Show();
+        main.Activate();
+    }
+    private void SetPreferencesContent(Window window)
+    {
+        var languages = new ComboBox
+        {
+            ItemsSource = L.AvailableLanguages,
+            DisplayMemberBinding = new Binding(nameof(LanguageInfo.Name)),
+            SelectedItem = L.AvailableLanguages.First(locale => locale.Code == L.Language),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        languages.SelectionChanged += (_, _) => { if (languages.SelectedItem is LanguageInfo locale) L.Language = locale.Code; };
+        var back = Button("Back", () => { preferencesOpen = false; RebuildMain(); });
+        window.Content = Frame(window, Stack(Row(Text("Settings", 22), back, "*,120"), Card(Row(Text("Language", 15), languages, "*,260"))));
     }
     private void UpdateMain()
     {
-        account.Text = session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? L.T("Ryuu подключён") : session.Username) : L.T("Подключить Ryuu");
-        steam.Text = L.T(injector.Connected ? "Steam подключён" : "Ожидание Steam");
-        backend.Text = !File.Exists(settings.SlsLibrary) ? L.T("Установите SLSsteam и выберите SLSsteam.so в каталогах.") : !File.Exists(settings.LumaLibrary) ? L.T("Установите lumalinux и выберите liblumalinux.so в каталогах.") : !File.Exists(LumaBackend.FindTool(settings)) ? L.T("Не найден steamidra_lite.py. Обновите lumalinux или выберите инструмент в каталогах.") : "";
-        backend.IsVisible = !string.IsNullOrEmpty(backend.Text);
+        if (!preferencesOpen)
+        {
+            account.Text = session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? L.T("Ryuu connected") : session.Username) : L.T("Connect Ryuu");
+            steam.Text = L.T(injector.Connected ? "Steam connected" : "Waiting for Steam");
+            backend.Text = !File.Exists(settings.SlsLibrary) ? L.T("Install SLSsteam and select SLSsteam.so in Folders.") : !File.Exists(settings.LumaLibrary) ? L.T("Install lumalinux and select liblumalinux.so in Folders.") : !File.Exists(LumaBackend.FindTool(settings)) ? L.T("steamidra_lite.py was not found. Update lumalinux or select the tool in Folders.") : "";
+            backend.IsVisible = !string.IsNullOrEmpty(backend.Text);
+        }
         UpdateBatchWindow();
     }
     private void UpdateBatchWindow() => UpdateBatchWindow(jobs.ActiveBatch);
@@ -262,7 +316,7 @@ public sealed partial class DesktopApp : Application
             var window = Window(330);
             batchWindow = window;
             batchMessage = Text("");
-            batchCancel = Button("Отменить бандл", () =>
+            batchCancel = Button("Cancel batch", () =>
             {
                 if (displayedBatchId != null)
                     jobs.CancelBatch(displayedBatchId);
@@ -284,7 +338,7 @@ public sealed partial class DesktopApp : Application
             window.Show();
         }
         batchMessage!.Text = active.Job.Message;
-        batchCancel!.Content = L.T(active.Job.CancellationRequested ? "Отмена…" : "Отменить бандл");
+        batchCancel!.Content = L.T(active.Job.CancellationRequested ? "Cancelling…" : "Cancel batch");
         batchCancel.IsEnabled = active.Job.CanCancel;
     }
     private void ShowMain()
@@ -303,11 +357,11 @@ public sealed partial class DesktopApp : Application
             item.Click += (_, _) => action();
             menu.Add(item);
         }
-        Add("Открыть FST", ShowMain);
-        Add("Подключить Ryuu", OpenConnection);
-        Add("Открыть логи", OpenLogs);
+        Add("Open FST", ShowMain);
+        Add("Connect Ryuu", OpenConnection);
+        Add("Open logs", OpenLogs);
         menu.Add(new NativeMenuItemSeparator());
-        Add("Выход", () => { if (jobs.IsBusy) { Notify(L.T("Дождитесь окончания установки.")); return; } exiting = true; lifetime.Shutdown(); });
+        Add("Exit", () => { if (jobs.IsBusy) { Notify(L.T("Wait for the installation to finish.")); return; } exiting = true; lifetime.Shutdown(); });
         tray!.Menu = menu;
     }
     private async void RunUi(Func<Task> action)
@@ -337,12 +391,91 @@ public sealed partial class DesktopApp : Application
         window.Content = Frame(window, body);
         return window;
     }
+    private async void PreviewSettings()
+    {
+        var original = L.Language;
+        var exitCode = 0;
+        try
+        {
+            var window = main!;
+            window.Show();
+            window.UpdateLayout();
+            void Check(bool condition, string message)
+            {
+                if (!condition)
+                    throw new InvalidOperationException(message);
+                Console.WriteLine("PASS " + message);
+            }
+            Button FindButton(string source) => window.GetLogicalDescendants().OfType<Button>().Single(button => source == "Settings" ? button.Name == "SettingsButton" : Equals(button.Content, L.T(source)));
+            void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            void Save(string name)
+            {
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)window.Width, (int)window.Height), new Vector(96, 96));
+                bitmap.Render(window);
+                bitmap.Save(Path.Combine(Settings.DataRoot, name));
+            }
+            void CheckButtonAlignment()
+            {
+                foreach (var button in window.GetVisualDescendants().OfType<Button>().Where(button => button is not Avalonia.Controls.Primitives.ToggleButton && button.Content is string && button.IsVisible && button.Bounds.Height > 0))
+                {
+                    var label = button.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault() ?? throw new InvalidOperationException("Button label was not rendered");
+                    // Use the measured line box: a stretched TextBlock can hide top-aligned text.
+                    var center = label.TranslatePoint(new Point(label.DesiredSize.Width / 2, label.DesiredSize.Height / 2), button);
+                    if (center == null || Math.Abs(center.Value.X - button.Bounds.Width / 2) > 1 || Math.Abs(center.Value.Y - button.Bounds.Height / 2) > 1)
+                        throw new InvalidOperationException($"Button label is not centered: {button.Content}, center {center}, bounds {button.Bounds.Size}");
+                }
+                Console.WriteLine("PASS rendered button labels are centered horizontally and vertically");
+            }
+            Save("linux-main-initial.png");
+            CheckButtonAlignment();
+            Check(!window.GetLogicalDescendants().OfType<ComboBox>().Any(), "home header contains no language selector");
+            Check(Equals(FindButton("Settings").Content, "⚙") && Avalonia.Automation.AutomationProperties.GetName(FindButton("Settings")) == L.T("Settings"), "header uses an accessible settings gear without a text label");
+            foreach (var code in new[] { "ru", "en", "be" })
+            {
+                Click(FindButton("Settings"));
+                window.UpdateLayout();
+                Check(preferencesOpen && lifetime.MainWindow == window, "settings opens as a page in the main window");
+                var picker = window.GetLogicalDescendants().OfType<ComboBox>().Single();
+                Check(picker.ItemsSource!.Cast<LanguageInfo>().Select(locale => locale.Code).SequenceEqual(L.AvailableLanguages.Select(locale => locale.Code)), "settings lists all discovered languages");
+                picker.SelectedItem = L.AvailableLanguages.First(locale => locale.Code == code);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+                picker = window.GetLogicalDescendants().OfType<ComboBox>().Single();
+                using (var saved = JsonDocument.Parse(File.ReadAllText(Settings.FilePath)))
+                    Check(preferencesOpen && L.Language == code && saved.RootElement.GetProperty("Language").GetString() == code && picker.SelectedItem is LanguageInfo selected && selected.Code == code,
+                        "language selection is saved without leaving settings: " + code);
+                Check(window.GetLogicalDescendants().OfType<TextBlock>().Any(text => text.Text == L.T("Language")), "settings labels follow the selected language: " + code);
+                CheckButtonAlignment();
+                Save("linux-settings-" + code + ".png");
+                Click(FindButton("Back"));
+                window.UpdateLayout();
+                Check(!preferencesOpen && !window.GetLogicalDescendants().OfType<ComboBox>().Any() && FindButton("Settings").IsEnabled && Equals(ToolTip.GetTip(FindButton("Settings")), L.T("Settings")), "Back returns to the translated home page: " + code);
+                CheckButtonAlignment();
+                Save("linux-main-" + code + ".png");
+            }
+            Click(FindButton("Settings"));
+            Check(window.GetLogicalDescendants().OfType<ComboBox>().Single().SelectedItem is LanguageInfo reopened && reopened.Code == L.Language, "reopening settings keeps the language selection");
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("FAIL settings preview: " + e.Message);
+            exitCode = 1;
+        }
+        finally
+        {
+            L.Language = original;
+            settings.Language = original;
+            settings.Save();
+            exiting = true;
+            lifetime.Shutdown(exitCode);
+        }
+    }
     private void PreviewBatch()
     {
         try
         {
-            var job = new Job("downloading", L.F("Приложение {0} из {1} · {2} · прошло {3} с", 1, 5,
-                L.T("ожидание ответа Ryuu"), 40) + "\nAppID: 1609230", CanCancel: true);
+            var job = new Job("downloading", L.F("App {0} of {1} · {2} · {3} s elapsed", 1, 5,
+                L.T("waiting for Ryuu"), 40) + "\nAppID: 1609230", CanCancel: true);
             UpdateBatchWindow(new("preview", job));
             var window = batchWindow!;
             window.UpdateLayout();
@@ -360,7 +493,7 @@ public sealed partial class DesktopApp : Application
                 CanCancel = false,
                 CancellationRequested = true
             }));
-            if (batchCancel.IsEnabled || !Equals(batchCancel.Content, L.T("Отмена…")))
+            if (batchCancel.IsEnabled || !Equals(batchCancel.Content, L.T("Cancelling…")))
                 throw new InvalidOperationException("Pending cancellation was not reflected in the desktop");
             Console.WriteLine("PASS desktop disables duplicate cancellation while the batch finishes safely");
             UpdateBatchWindow(new("next-batch", job));
@@ -386,8 +519,8 @@ public sealed partial class DesktopApp : Application
     {
         try
         {
-            var message = L.F("Бандл: установлено {0} из {1}.", 0, 200) + "\n" +
-                string.Join("\n", Enumerable.Range(1, 200).Select(id => $"{id}: " + L.T("Ryuu: HTTP 504. Повторите попытку позже.")));
+            var message = L.F("Bundle: installed {0} of {1}.", 0, 200) + "\n" +
+                string.Join("\n", Enumerable.Range(1, 200).Select(id => $"{id}: " + L.F("Ryuu: HTTP {0}. Try again later.", 504)));
             var window = CreateNotification(message);
             window.Show();
             window.UpdateLayout();
@@ -456,9 +589,9 @@ public sealed partial class DesktopApp : Application
         Button submit = null!, disconnect = null!;
         void Refresh()
         {
-            title.Text = session.Connected ? (session.Username.Length > 0 ? session.Username : L.T("Ryuu подключён")) : L.T("Подключить Ryuu");
-            detail.Text = session.Connected ? "" : L.T("Войдите через Discord");
-            submit.Content = L.T(session.Connected ? "Проверить подключение" : "Подключить");
+            title.Text = session.Connected ? (session.Username.Length > 0 ? session.Username : L.T("Ryuu connected")) : L.T("Connect Ryuu");
+            detail.Text = session.Connected ? "" : L.T("Sign in with Discord");
+            submit.Content = L.T(session.Connected ? "Check connection" : "Connect");
             disconnect.IsEnabled = session.Connected;
         }
         async Task Login()
@@ -470,11 +603,11 @@ public sealed partial class DesktopApp : Application
             disconnect.IsEnabled = false;
             try
             {
-                detail.Text = L.T("Ищем сохранённое подключение…");
+                detail.Text = L.T("Looking for a saved connection…");
                 if (!await session.DiscoverAsync(searchLocal: false, ct: cts.Token))
                 {
                     ProcessRunner.Open("https://generator.ryuu.lol/login?next=/");
-                    detail.Text = L.T("Войдите через Discord в браузере");
+                    detail.Text = L.T("Sign in with Discord in your browser");
                     var deadline = DateTime.UtcNow.AddMinutes(3);
                     var found = false;
                     while (DateTime.UtcNow < deadline)
@@ -493,11 +626,11 @@ public sealed partial class DesktopApp : Application
                 UpdateMain();
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-            catch (Exception e) { detail.Text = e is TimeoutException ? L.T("Завершите вход в браузере\nи нажмите «Подключить» снова.") : RyuuSession.SafeError(e); }
+            catch (Exception e) { detail.Text = e is TimeoutException ? L.T("Finish signing in in your browser\nand click Connect again.") : RyuuSession.SafeError(e); }
             finally { busy = false; submit.IsEnabled = true; disconnect.IsEnabled = session.Connected; }
         }
-        submit = Button("Подключить", () => RunUi(Login), true);
-        disconnect = Button("Отключить", () => RunUi(async () => { if (busy) return; await session.DisconnectAsync(); Refresh(); UpdateMain(); }));
+        submit = Button("Connect", () => RunUi(Login), true);
+        disconnect = Button("Disconnect", () => RunUi(async () => { if (busy) return; await session.DisconnectAsync(); Refresh(); UpdateMain(); }));
         window.Content = Frame(window, Card(Stack(title, detail, Row(submit, disconnect, "*,*"))));
         Refresh();
         Action changed = () => Dispatcher.UIThread.Post(() => { if (!busy) Refresh(); });
@@ -510,33 +643,33 @@ public sealed partial class DesktopApp : Application
     private void OpenPaths()
     {
         var window = Window(620);
-        var wrapper = new CheckBox { Content = L.T("Использовать установленную обёртку Steam"), IsChecked = settings.UseSteamWrapper };
+        var wrapper = new CheckBox { Content = L.T("Use installed Steam wrapper"), IsChecked = settings.UseSteamWrapper };
         var root = new TextBox { Text = settings.SteamRoot };
         var sls = new TextBox { Text = settings.SlsLibrary };
         var luma = new TextBox { Text = settings.LumaLibrary };
         var tool = new TextBox { Text = LumaBackend.FindTool(settings) };
-        var toolFile = Button("Выбрать файл", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "steamidra_lite.py" }); if (result.Count > 0) tool.Text = result[0].Path.LocalPath; }));
+        var toolFile = Button("Choose file", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "steamidra_lite.py" }); if (result.Count > 0) tool.Text = result[0].Path.LocalPath; }));
         var status = Text("", 11, true);
-        var browse = Button("Выбрать папку", () => RunUi(async () => { var result = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false, Title = L.T("STEAM") }); if (result.Count > 0) root.Text = result[0].Path.LocalPath; }));
-        var library = Button("Выбрать файл", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "SLSsteam.so" }); if (result.Count > 0) sls.Text = result[0].Path.LocalPath; }));
-        var lumaFile = Button("Выбрать файл", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "liblumalinux.so" }); if (result.Count > 0) luma.Text = result[0].Path.LocalPath; }));
-        window.Content = Frame(window, Stack(Text("STEAM", 11, true), Row(root, browse), Text("SLSsteam.so", 11, true), Row(sls, library), Text("liblumalinux.so", 11, true), Row(luma, lumaFile), Text("steamidra_lite.py", 11, true), Row(tool, toolFile), wrapper, status, Button("Сохранить", () =>
+        var browse = Button("Choose folder", () => RunUi(async () => { var result = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false, Title = L.T("STEAM") }); if (result.Count > 0) root.Text = result[0].Path.LocalPath; }));
+        var library = Button("Choose file", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "SLSsteam.so" }); if (result.Count > 0) sls.Text = result[0].Path.LocalPath; }));
+        var lumaFile = Button("Choose file", () => RunUi(async () => { var result = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, Title = "liblumalinux.so" }); if (result.Count > 0) luma.Text = result[0].Path.LocalPath; }));
+        window.Content = Frame(window, Stack(Text("STEAM", 11, true), Row(root, browse), Text("SLSsteam.so", 11, true), Row(sls, library), Text("liblumalinux.so", 11, true), Row(luma, lumaFile), Text("steamidra_lite.py", 11, true), Row(tool, toolFile), wrapper, status, Button("Save", () =>
         {
             try
             {
                 using var lease = jobs.BeginMaintenance();
                 var canonical = Settings.CanonicalDirectory(root.Text ?? "");
                 if (!File.Exists(Path.Combine(canonical, "steam.sh")))
-                    throw new IOException(L.T("Выберите папку Steam с steam.sh."));
+                    throw new IOException(L.T("Select the Steam folder containing steam.sh."));
                 var so = Path.GetFullPath(sls.Text ?? "");
                 if (!File.Exists(so) || Path.GetFileName(so) != "SLSsteam.so")
-                    throw new IOException(L.T("Выберите SLSsteam.so."));
+                    throw new IOException(L.T("Select SLSsteam.so."));
                 var lumaPath = Path.GetFullPath(luma.Text ?? "");
                 if (!File.Exists(lumaPath) || Path.GetFileName(lumaPath) != "liblumalinux.so")
-                    throw new IOException(L.T("Выберите liblumalinux.so."));
+                    throw new IOException(L.T("Select liblumalinux.so."));
                 var toolPath = Path.GetFullPath(tool.Text ?? "");
                 if (!File.Exists(toolPath))
-                    throw new IOException(L.T("Не найден steamidra_lite.py. Обновите lumalinux или выберите инструмент в каталогах."));
+                    throw new IOException(L.T("steamidra_lite.py was not found. Update lumalinux or select the tool in Folders."));
                 settings.UseSteamWrapper = wrapper.IsChecked == true;
                 settings.LumaTool = toolPath;
                 settings.SteamRoot = canonical;
@@ -558,7 +691,7 @@ public sealed partial class DesktopApp : Application
     private void OpenLibrary()
     {
         var window = Window(590);
-        var search = new TextBox { Watermark = L.T("Поиск по AppID или названию") };
+        var search = new TextBox { Watermark = L.T("Search by AppID or name") };
         var list = new ListBox { SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle, MinHeight = 310, MaxHeight = 310 };
         var status = Text("", 11, true);
         var games = new List<Game>();
@@ -568,7 +701,7 @@ public sealed partial class DesktopApp : Application
             list.ItemsSource = games.Where(g => terms.All(t => g.Id.Contains(t, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(t, StringComparison.OrdinalIgnoreCase))).ToArray();
             Count();
         }
-        void Count() => status.Text = L.F("Добавлено: {0} · выбрано: {1}", games.Count, list.SelectedItems?.Count ?? 0);
+        void Count() => status.Text = L.F("Added: {0} · selected: {1}", games.Count, list.SelectedItems?.Count ?? 0);
         void Load()
         {
             games = LuaCatalog.List(settings.LuaDirectories()).Select(e => new Game(e.AppId, e.AppId + ".lua")).ToList();
@@ -577,11 +710,11 @@ public sealed partial class DesktopApp : Application
         Load();
         search.TextChanged += (_, _) => Filter();
         list.SelectionChanged += (_, _) => Count();
-        var remove = Button("Удалить выбранные", () =>
+        var remove = Button("Delete selected", () =>
         {
             if (jobs.IsBusy)
             {
-                status.Text = L.T("Дождитесь окончания установки.");
+                status.Text = L.T("Wait for the installation to finish.");
                 return;
             }
             var ids = list.SelectedItems!.Cast<Game>().Select(g => g.Id).ToArray();
@@ -592,12 +725,12 @@ public sealed partial class DesktopApp : Application
                 using var lease = jobs.BeginMaintenance();
                 SlsBackend.Remove(ids, settings);
                 Load();
-                JobService.Log("Удалено Lua: {0}", ids.Length);
-                status.Text = L.F("Удалено: {0}. Перезапустите Steam.", ids.Length);
+                JobService.Log("Lua scripts removed: {0}", ids.Length);
+                status.Text = L.F("Removed: {0}. Restart Steam.", ids.Length);
             }
             catch (Exception e) { status.Text = L.T(e.Message); }
         }, true);
-        window.Content = Frame(window, Stack(Row(search, Button("Выбрать все", list.SelectAll)), list, status, remove));
+        window.Content = Frame(window, Stack(Row(search, Button("Select all", list.SelectAll)), list, status, remove));
         var cts = new CancellationTokenSource();
         window.Closed += (_, _) => cts.Cancel();
         window.Show();
@@ -612,7 +745,7 @@ public sealed partial class DesktopApp : Application
                     await gate.WaitAsync(cts.Token);
                     try
                     {
-                        var json = await http.GetStringAsync("https://store.steampowered.com/api/appdetails?appids=" + game.Id + "&filters=basic&l=" + (L.Language == "en" ? "english" : "russian"), cts.Token);
+                        var json = await http.GetStringAsync("https://store.steampowered.com/api/appdetails?appids=" + game.Id + "&filters=basic&l=" + L.SteamLanguage, cts.Token);
                         using var doc = JsonDocument.Parse(json);
                         if (doc.RootElement.TryGetProperty(game.Id, out var app) && app.TryGetProperty("data", out var data) && data.TryGetProperty("name", out var name) && games.FindIndex(g => g.Id == game.Id) is var index && index >= 0)
                         {
@@ -639,19 +772,19 @@ public sealed partial class DesktopApp : Application
     private void OpenUninstall()
     {
         var window = Window(310);
-        var lua = new CheckBox { Content = L.T("Также удалить все добавленные Lua"), IsChecked = false };
+        var lua = new CheckBox { Content = L.T("Also remove all added Lua scripts"), IsChecked = false };
         var error = Text("", 11, true);
         if (PackageRemovalCommand(AppContext.BaseDirectory) is { } command)
         {
-            window.Content = Frame(window, Stack(Text("Удалить FST из системы?", 19), Text(L.T("Удалите пакет командой:") + "\n" + command), Button("OK", window.Close)));
+            window.Content = Frame(window, Stack(Text("Uninstall FST from this PC?", 19), Text(L.T("Remove the package with:") + "\n" + command), Button("OK", window.Close)));
             window.Show();
             return;
         }
-        window.Content = Frame(window, Stack(Text("Удалить FST из системы?", 19), lua, error, Row(Button("Отмена", window.Close), Button("Удалить FST", () => RunUi(async () =>
+        window.Content = Frame(window, Stack(Text("Uninstall FST from this PC?", 19), lua, error, Row(Button("Cancel", window.Close), Button("Uninstall FST", () => RunUi(async () =>
         {
             if (jobs.IsBusy)
             {
-                error.Text = L.T("Дождитесь окончания установки.");
+                error.Text = L.T("Wait for the installation to finish.");
                 return;
             }
             try

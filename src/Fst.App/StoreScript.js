@@ -3,7 +3,7 @@
   // CEF can expose the store URL before the new document has a root.
   // The injector will retry; leave no half-initialized bridge behind.
   if (!document.documentElement) return;
-  const version = 9;
+  const version = 11;
   if (window.__FSTStore?.version === version) return;
   window.__FSTStore?.dispose?.();
   const bridge = window.__FST = { version: 1, requests: {}, responses: {} };
@@ -11,25 +11,11 @@
   let status = { installed: [], busy: false }, connectionError = '';
   let timer, scheduled, polling = false, submitting = false, cancelling = false;
   let nextRequest = 0;
-  const english = {
-    'Подключить Ryuu':'Connect Ryuu','Подготовка…':'Preparing…','Добавлено в библиотеку':'Added to library',
-    'Бесплатно добавить в библиотеку':'Add to library for free','Войдите через Discord':'Sign in with Discord',
-    'Скачивание манифеста…':'Downloading manifest…','Установка манифеста…':'Installing manifest…',
-    'Перезапуск Steam…':'Restarting Steam…','Готово. Steam перезапускается.':'Done. Restarting Steam.',
-    'Не удалось добавить игру':'Could not add game','Выполняется другая установка. Дождитесь её завершения.':'Another installation is running. Please wait.',
-    'Denuvo не указан':'Denuvo not declared','По данным страницы Steam':'According to the Steam store page',
-    'FST недоступен. Проверьте значок утилиты в трее.':'FST is unavailable. Check its tray icon.',
-    'Нет ответа от FST. Проверьте значок утилиты в трее.':'No response from FST. Check its tray icon.',
-    'Откройте подключение Ryuu через значок FST в трее.':'Open the Ryuu connection from the FST tray menu.',
-    'Добавить бандл в библиотеку':'Add bundle to library','Бандл установлен частично':'Bundle partially installed',
-    'Завершение Steam…':'Closing Steam…', 'Отменить бандл':'Cancel batch',
-    'Отмена…':'Cancelling…', 'Бандл отменён.':'Batch cancelled.'
-  };
-  const t = value => status.language === 'en' ? (english[value] || value) : value;
+  const t = value => Object.prototype.hasOwnProperty.call(status.translations || {}, value) ? status.translations[value] : value;
   const labels = {
-    downloading: 'Скачивание манифеста…', installing: 'Установка манифеста…',
-    stopping: 'Завершение Steam…', partial: 'Бандл установлен частично', restarting: 'Перезапуск Steam…', complete: 'Готово. Steam перезапускается.',
-    cancelled: 'Бандл отменён.', failed: 'Не удалось добавить игру'
+    downloading: 'Downloading manifest…', installing: 'Installing manifest…',
+    stopping: 'Closing Steam…', partial: 'Bundle partially installed', restarting: 'Restarting Steam…', complete: 'Done. Restarting Steam.',
+    cancelled: 'Batch cancelled.', failed: 'Could not add game'
   };
   const appId = () => /^\/app\/(\d+)(?:\/|$)/.exec(location.pathname)?.[1] || '';
   const terminal = state => ['complete', 'partial', 'failed', 'cancelled'].includes(state);
@@ -55,7 +41,7 @@
         }
         if (disposed || Date.now() >= deadline) {
           delete bridge.requests[id];
-          reject(new Error('Нет ответа от FST. Проверьте значок утилиты в трее.'));
+          reject(new Error('No response from FST. Check its tray icon.'));
           return;
         }
         setTimeout(check, 100);
@@ -74,11 +60,11 @@
     const pageJob = job?.appid === currentApp ? job : null;
     const active = submitting || (job && !terminal(job.state));
     const state = pageJob?.state;
-    const buttonText = status.connected === false ? 'Подключить Ryuu' : active && pageJob ? (labels[state] || 'Подготовка…') : submitting ? 'Подготовка…' :
-      (installed || state === 'complete' ? 'Добавлено в библиотеку' : bundlePage() ? 'Добавить бандл в библиотеку' : 'Бесплатно добавить в библиотеку');
-    const message = connectionError || (status.connected === false ? 'Войдите через Discord' : '') || pageJob?.message ||
+    const buttonText = status.connected === false ? 'Connect Ryuu' : active && pageJob ? (labels[state] || 'Preparing…') : submitting ? 'Preparing…' :
+      (installed || state === 'complete' ? 'Added to library' : bundlePage() ? 'Add bundle to library' : 'Add to library for free');
+    const message = connectionError || (status.connected === false ? 'Sign in with Discord' : '') || pageJob?.message ||
       (active ? job?.message || labels[job?.state] : '') || (state ? labels[state] : '') ||
-      (status.busy ? 'Выполняется другая установка. Дождитесь её завершения.' : '');
+      (status.busy ? 'Another installation is running. Please wait.' : '');
     if (button.textContent !== t(buttonText)) button.textContent = t(buttonText);
     if (note.textContent !== t(message)) note.textContent = t(message);
     note.hidden = !message;
@@ -88,17 +74,17 @@
     if (drm.textContent !== drmText) drm.textContent = drmText;
     drm.dataset.present = String(hasDenuvo);
     drm.hidden = !hasDenuvo;
-    drm.title = t('По данным страницы Steam');
+    drm.title = t('According to the Steam store page');
     button.disabled = Boolean(active || (status.connected !== false && (installed || state === 'complete')) || status.busy || connectionError || !ids.length);
     card.dataset.error = String(state === 'failed' || state === 'partial' || Boolean(connectionError));
     button.setAttribute('aria-busy', String(Boolean(active)));
     const cancel = card.querySelector('[data-fst-cancel]');
     cancel.hidden = !(status.batchCancel && job?.id && !terminal(job.state) && (job.canCancel || job.cancellationRequested));
     cancel.disabled = cancelling || !job?.canCancel || Boolean(job?.cancellationRequested);
-    cancel.textContent = t(cancelling || job?.cancellationRequested ? 'Отмена…' : 'Отменить бандл');
+    cancel.textContent = t(cancelling || job?.cancellationRequested ? 'Cancelling…' : 'Cancel batch');
   }
   async function install() {
-    if (status.connected === false) { try { await rpc('connect'); } catch { connectionError = 'Откройте подключение Ryuu через значок FST в трее.'; render(); } return; }
+    if (status.connected === false) { try { await rpc('connect'); } catch { connectionError = 'Open the Ryuu connection from the FST tray menu.'; render(); } return; }
     if (submitting || job && !terminal(job.state)) return;
     const id = currentApp;
     submitting = true; job = null; render();
@@ -106,11 +92,11 @@
       const result = bundlePage()
         ? await rpc('installBatch', { appids: bundleApps().filter(app => !(status.installed || []).includes(app)) })
         : await rpc('install', { appid: id });
-      if (!result.jobId) throw new Error('Сервис не вернул идентификатор установки.');
+      if (!result.jobId) throw new Error('The service did not return an installation ID.');
       job = { id: result.jobId, appid: id, state: 'downloading', message: '' };
       connectionError = '';
     } catch (error) {
-      job = { appid: id, state: 'failed', message: error.message || 'Ошибка соединения с FST.' };
+      job = { appid: id, state: 'failed', message: error.message || 'Connection to FST failed.' };
     } finally { submitting = false; render(); }
     refresh();
   }
@@ -148,7 +134,7 @@
       note.dataset.fstMessage = ''; note.setAttribute('role', 'status');
       note.setAttribute('aria-live', 'polite');
       const actions = document.createElement('div'); actions.dataset.fstActions = '';
-      const drm = document.createElement('span'); drm.dataset.fstDrm = ''; drm.title = 'По данным страницы Steam';
+      const drm = document.createElement('span'); drm.dataset.fstDrm = ''; drm.title = 'According to the Steam store page';
       const cancel = document.createElement('button');
       cancel.type = 'button'; cancel.dataset.fstCancel = ''; cancel.hidden = true;
       cancel.addEventListener('click', cancelBatch);
@@ -177,7 +163,7 @@
         connectionError = '';
       }
     } catch (error) {
-      if (!disposed) connectionError = 'FST недоступен. Проверьте значок утилиты в трее.';
+      if (!disposed) connectionError = 'FST is unavailable. Check its tray icon.';
     } finally { polling = false; reconcile(); }
   }
   const style = document.createElement('style');
