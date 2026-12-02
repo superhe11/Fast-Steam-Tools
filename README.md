@@ -105,3 +105,5 @@ bash tools/Build-Linux.sh
 To build the RPM on Fedora, install `rpm-build` and run `bash tools/Build-Fedora.sh` after the Linux build.
 
 Build outputs are saved in `release/`.
+
+Developer guide: [adding and loading languages](docs/LOCALIZATION.md).

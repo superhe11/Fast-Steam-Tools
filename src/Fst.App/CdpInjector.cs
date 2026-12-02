@@ -32,7 +32,7 @@ public sealed class CdpInjector(JobService jobs)
                 using var list = JsonDocument.Parse(await http.GetStringAsync("http://127.0.0.1:8080/json", ct));
                 if (lastPollingError is not null)
                 {
-                    JobService.Log("Соединение с Steam CEF восстановлено.");
+                    JobService.Log("Connection to Steam CEF restored.");
                     lastPollingError = null;
                 }
                 Connected = true;
@@ -88,7 +88,7 @@ public sealed class CdpInjector(JobService jobs)
                         var error = Describe(e);
                         if (!socketErrors.TryGetValue(id, out var previous) || previous != error)
                         {
-                            JobService.Log("Ошибка WebSocket Steam CEF ({0}): {1}", id, error);
+                            JobService.Log("Steam CEF WebSocket error ({0}): {1}", id, error);
                             socketErrors[id] = error;
                         }
                     }
@@ -110,7 +110,7 @@ public sealed class CdpInjector(JobService jobs)
                 var error = Describe(e);
                 if (lastPollingError != error)
                 {
-                    JobService.Log("Ошибка чтения Steam CEF: {0}", error);
+                    JobService.Log("Could not read Steam CEF: {0}", error);
                     lastPollingError = error;
                 }
             }

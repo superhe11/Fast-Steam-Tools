@@ -8,6 +8,11 @@ var testRoot = Path.Combine(Path.GetTempPath(), "fst-tests-" + Guid.NewGuid().To
 Directory.CreateDirectory(testRoot);
 var passed = 0;
 void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
+using (var englishStream = typeof(Localization).Assembly.GetManifestResourceStream("Fst.Core.Locales.en.json")!)
+using (var englishCatalog = JsonDocument.Parse(englishStream))
+{
+    Check(new[] { "messages", "store" }.SelectMany(section => englishCatalog.RootElement.GetProperty(section).EnumerateObject()).All(pair => pair.Name == pair.Value.GetString()), "English catalog uses English source phrases as identity keys");
+}
 void Reject(Action action, string name) { try { action(); } catch (InvalidDataException) { Check(true, name); return; } throw new Exception("Expected rejection: " + name); }
 string Zip(string name, params (string, byte[])[] entries)
 {
@@ -317,7 +322,7 @@ using var fallbackMetadata = new HttpClient(new FakeHandler(request =>
 }));
 var prepared = await LuaLoader.EnsureSignaturesAsync(freshTracker, fallbackMetadata, log: SignatureLog);
 Check(prepared.Installed.Length == 3 && prepared.Unsupported.Length == 0 && prepared.Unavailable.Length == 0 && primaryRequests == 3, "fresh install downloads all three metadata files and rejects HTML before fallback");
-Check(signatureDiagnostics.Any(line => line.Contains("https://raw.githubusercontent.com/") && line.Contains("HTTP 200")) && signatureDiagnostics.Any(line => line.Contains("неверный TOML")) && signatureDiagnostics.Any(line => line.Contains("SHA-256")), "diagnostics distinguish HTTP success from invalid metadata and identify the Steam build");
+Check(signatureDiagnostics.Any(line => line.Contains("https://raw.githubusercontent.com/") && line.Contains("HTTP 200")) && signatureDiagnostics.Any(line => line.Contains("invalid Steam compatibility TOML")) && signatureDiagnostics.Any(line => line.Contains("SHA-256")), "diagnostics distinguish HTTP success from invalid metadata and identify the Steam build");
 var signatureCache = Directory.GetFiles(Path.Combine(freshTracker, "opensteamtool"), "*.toml", SearchOption.AllDirectories);
 Check(signatureCache.Length == 3 && signatureCache.All(path => LuaLoader.UsableTrackerToml(path.Contains(Path.DirectorySeparatorChar + "ipc" + Path.DirectorySeparatorChar) ? "ipc" : "pattern", File.ReadAllText(path))), "metadata saved at loader cache paths with valid bodies");
 using var mustNotConnect = new HttpClient(new FakeHandler(_ => throw new Exception("Valid cache must work offline")));
@@ -336,7 +341,7 @@ Check(signatureDiagnostics.Count(line => line.Contains("HTTP 404")) == 9, "every
 using var offlineMetadata = new HttpClient(new FakeHandler(_ => throw new HttpRequestException("offline")));
 var offline = await LuaLoader.EnsureSignaturesAsync(freshTracker, offlineMetadata, log: SignatureLog);
 Check(offline.Unavailable.Length == 2 && offline.Unsupported.Length == 0, "offline is explicitly unavailable rather than ready or unsupported");
-Check(signatureDiagnostics.Count(line => line.Contains("Ошибка зеркала") && line.Contains("offline")) == 9, "network failures retain their actual reason for every mirror");
+Check(signatureDiagnostics.Count(line => line.Contains("Steam compatibility mirror error") && line.Contains("offline")) == 9, "network failures retain their actual reason for every mirror");
 using var mixedMetadata = new HttpClient(new FakeHandler(request => request.RequestUri!.Host == "raw.githubusercontent.com" ? new(HttpStatusCode.NotFound) : throw new HttpRequestException("offline")));
 Check((await LuaLoader.EnsureSignaturesAsync(freshTracker, mixedMetadata)).Unavailable.Length == 2, "one 404 and unreachable mirrors do not claim unsupported build");
 using var invalidMetadata = new HttpClient(new FakeHandler(_ => new(HttpStatusCode.OK) { Content = new StringContent(patternToml + "broken = [") }));
@@ -356,7 +361,7 @@ using (var cancelled = new CancellationTokenSource())
 File.Delete(Path.Combine(freshTracker, "steamui.dll"));
 var incompleteSteam = await LuaLoader.EnsureSignaturesAsync(freshTracker, validMetadata, log: SignatureLog);
 Check(incompleteSteam.Unavailable.SequenceEqual(["steamui.dll"]), "missing Steam module cannot be reported as ready");
-Check(signatureDiagnostics.Any(line => line.Contains("Файл Steam не найден") && line.Contains(Path.Combine(freshTracker, "steamui.dll"))), "missing local DLL is distinguished from download failures in the log");
+Check(signatureDiagnostics.Any(line => line.Contains("Steam file not found") && line.Contains(Path.Combine(freshTracker, "steamui.dll"))), "missing local DLL is distinguished from download failures in the log");
 File.WriteAllText(Path.Combine(freshTracker, "steamui.dll"), "updated Steam UI");
 using var changedMetadata = new HttpClient(new FakeHandler(request =>
 {
@@ -517,11 +522,93 @@ if (args.Contains("--live"))
 Localization.Language = "en";
 Check(Localization.F("Не удалось установить OpenSteamTool: {0}", "offline") == "Could not install OpenSteamTool: offline", "legacy loader log events still translate after migration");
 Check(Localization.T(LuaLoader.MissingMessage).StartsWith("No Lua loader"), "missing loader message translated");
-Check(Localization.T("Откатить Steam") == "Roll back Steam" && Localization.T("Трекер BetterSteamTools не сообщил поддерживаемую версию Steam.").StartsWith("The BetterSteamTools"), "rollback strings translated");
-Check(Localization.T("Подключить Ryuu") == "Connect Ryuu", "English UI translation");
-Check(Localization.F("Удалено Lua: {0}", 2) == "Lua scripts removed: 2", "English structured log translation");
+Check(Localization.T("Roll back Steam") == "Roll back Steam" && Localization.T("The BetterSteamTools tracker did not report a supported Steam build.").StartsWith("The BetterSteamTools"), "rollback strings translated");
+Check(Localization.T("Connect Ryuu") == "Connect Ryuu", "English UI translation");
+Check(Localization.F("Lua scripts removed: {0}", 2) == "Lua scripts removed: 2", "English structured log translation");
 Localization.Language = "ru";
 Check(Localization.T("Connect Ryuu") == "Подключить Ryuu", "runtime language switch translates existing controls");
+Localization.Reload();
+Check(Localization.LoadErrors.Count == 0 && new[] { "ru", "en", "be" }.All(code => Localization.AvailableLanguages.Any(locale => locale.Code == code)), "initial bundled languages are discovered from resources");
+var localeAssembly = typeof(Localization).Assembly;
+var bundledTranslations = new List<HashSet<string>>();
+foreach (var resource in localeAssembly.GetManifestResourceNames().Where(name => name.StartsWith("Fst.Core.Locales.", StringComparison.Ordinal)))
+{
+    using var stream = localeAssembly.GetManifestResourceStream(resource)!;
+    using var document = JsonDocument.Parse(stream);
+    var keys = document.RootElement.GetProperty("messages").EnumerateObject().Concat(document.RootElement.GetProperty("store").EnumerateObject()).Select(pair => pair.Name).ToHashSet(StringComparer.Ordinal);
+    bundledTranslations.Add(keys);
+}
+Check(bundledTranslations.All(keys => keys.SetEquals(bundledTranslations[0])), "bundled locales cover the same desktop, installer and store messages");
+Localization.Language = "be";
+Check(Localization.T("Connect Ryuu") == "Падключыць Ryuu" && Localization.T("Подключить Ryuu") == "Падключыць Ryuu", "Belarusian translates existing English and source labels");
+Check(Localization.F("Lua scripts removed: {0}", 2) == "Выдалена Lua: 2", "Belarusian structured log translation");
+Check(Localization.T("IOException: Подключить Ryuu") == "IOException: Падключыць Ryuu", "exception prefixes retain their translated message");
+Check(Localization.StoreTranslations["Add bundle to library"] == "Дадаць бандл у бібліятэку" && !Localization.StoreTranslations.ContainsKey("Добавить бандл в библиотеку"), "store bridge exports English keys with selected translations");
+Check(Localization.T("Bundle installation is currently available only on Linux.") == "Усталяванне бандлаў пакуль даступнае толькі ў Linux.", "Belarusian translates the English source phrase from the reported example");
+Check(Localization.T("Ryuu: требуется переподключение") == Localization.T("Ryuu: reconnect required") && Localization.T("Закрытие Steam…") == Localization.T("Closing Steam…"), "historical phrases merged under the same English key still translate");
+Localization.Language = "EN";
+Check(Localization.Language == "en" && Localization.T("Падключыць Ryuu") == "Connect Ryuu", "language switch translates existing Belarusian controls");
+Localization.Language = "ru";
+Check(Localization.T("Падключыць Ryuu") == "Подключить Ryuu", "Russian restored from Belarusian controls");
+Check(Localization.T("unknown text") == "unknown text", "unknown text remains readable");
+var localeDirectory = Path.Combine(testRoot, "locales");
+Directory.CreateDirectory(localeDirectory);
+File.WriteAllText(Path.Combine(localeDirectory, "fr.json"), JsonSerializer.Serialize(new
+{
+    code = "fr",
+    name = "Français",
+    steamLanguage = "french",
+    messages = new Dictionary<string, string> { ["Lua scripts removed: {0}"] = "Scripts Lua supprimés : {0}", ["Pair {0} {1}"] = "Paire {1} {0}", ["Braces {{text}}: {0}"] = "Accolades {{texte}} : {0}" },
+    store = new Dictionary<string, string> { ["Connect Ryuu"] = "Connecter Ryuu" }
+}));
+File.WriteAllText(Path.Combine(localeDirectory, "broken.json"), "{");
+File.WriteAllText(Path.Combine(localeDirectory, "bad-format.json"), """{"code":"de","name":"Deutsch","messages":{"Lua scripts removed: {0}":"Gelöscht: {1}"}}""");
+File.WriteAllText(Path.Combine(localeDirectory, "lost-argument.json"), """{"code":"es","name":"Español","messages":{"Pair {0} {1}":"Par {1}"}}""");
+File.WriteAllText(Path.Combine(localeDirectory, "bad-braces.json"), """{"code":"it","name":"Italiano","messages":{"Lua scripts removed: {0}":"Eliminato: {"}}""");
+File.WriteAllText(Path.Combine(localeDirectory, "bad-metadata.json"), """{"code":"nl","name":null}""");
+File.WriteAllText(Path.Combine(localeDirectory, "duplicate-key.json"), """{"code":"pl","name":"Polski","messages":{"Back":"Wstecz","Back":"Powrót"}}""");
+File.WriteAllText(Path.Combine(localeDirectory, "bad-section.json"), """{"code":"sv","name":"Svenska","store":[]}""");
+var languageChanges = 0;
+void CountLanguageChanges() => languageChanges++;
+Localization.Changed += CountLanguageChanges;
+try
+{
+    Localization.Reload(localeDirectory, Path.Combine(testRoot, "missing-locales"));
+    Check(Localization.AvailableLanguages.Any(locale => locale.Code == "fr" && locale.Name == "Français"), "external locale discovered without code changes");
+    Check(Localization.LoadErrors.Count == 7 && Localization.LoadErrors.Any(error => error.Contains("bad-format.json")), "invalid files rejected individually with diagnostics");
+    Localization.Language = "fr";
+    Check(Localization.SteamLanguage == "french" && Localization.T("Падключыць Ryuu") == "Connecter Ryuu", "external language supports Steam metadata and switching");
+    Check(Localization.F("Lua scripts removed: {0}", 3) == "Scripts Lua supprimés : 3" && Localization.F("Pair {0} {1}", "A", "B") == "Paire B A", "external format translations preserve and reorder arguments");
+    Check(Localization.F("Braces {{text}}: {0}", 7) == "Accolades {texte} : 7", "escaped braces are valid in translation files");
+    Check(Localization.T("Back") == "Back" && Localization.StoreTranslations["Cancel batch"] == "Cancel batch", "incomplete locale falls back to English for desktop and store");
+    Check(Localization.StoreTranslations["Connect Ryuu"] == "Connecter Ryuu", "external store labels exported to bridge");
+    var changesBefore = languageChanges;
+    Localization.Language = "fr";
+    Check(languageChanges == changesBefore, "reselecting a language does not notify again");
+    File.WriteAllText(Path.Combine(localeDirectory, "en.json"), """{"code":"en","name":"Custom English","messages":{"Back":"Go back"}}""");
+    Localization.Reload(localeDirectory);
+    Check(Localization.Language == "fr" && Localization.T("Back") == "Go back", "reload keeps selection and overlays bundled fallback");
+    Localization.Language = "en";
+    Check(Localization.T("Connect Ryuu") == "Connect Ryuu", "partial override retains other bundled entries");
+    File.WriteAllText(Path.Combine(localeDirectory, "ru.json"), """{"code":"ru","name":"Русский","messages":{"Lua scripts removed: {0}":"Удалены скрипты Lua: {0}"},"store":{"Connect Ryuu":"Соединить Ryuu"}}""");
+    Localization.Reload(localeDirectory);
+    Localization.Language = "ru";
+    Check(Localization.T("Connect Ryuu") == "Соединить Ryuu" && Localization.T("Подключить Ryuu") == "Соединить Ryuu", "English-key overrides preserve historical Russian labels");
+    Localization.Language = "be";
+    Check(Localization.F("Удалено Lua: {0}", 4) == "Выдалена Lua: 4" && Localization.F("Не удалось установить OpenSteamTool: {0}", "offline") == "Не ўдалося ўсталяваць OpenSteamTool: offline", "stored Russian log templates translate after external overrides and loader renaming");
+    Localization.Language = "fr";
+    Localization.Reload();
+    Check(Localization.Language == "ru" && Localization.LoadErrors.Count == 0, "removing selected locale safely restores Russian");
+    Localization.Language = "unsupported";
+    Check(Localization.Language == "ru", "unsupported stored language safely falls back to Russian");
+    Check(languageChanges > 3, "language changes and reloads notify UI subscribers");
+}
+finally
+{
+    Localization.Changed -= CountLanguageChanges;
+    Localization.Reload();
+    Localization.Language = "ru";
+}
 Console.WriteLine($"{passed} checks passed; sandbox: {testRoot}");
 
 sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler

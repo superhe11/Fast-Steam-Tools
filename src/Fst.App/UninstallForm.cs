@@ -5,23 +5,23 @@ namespace Fst.App;
 
 internal sealed class UninstallForm : FstWindow
 {
-    public UninstallForm(Settings settings, RyuuSession session) : base("fst / удаление", new Size(600, 300))
+    public UninstallForm(Settings settings, RyuuSession session) : base("fst / uninstall", new Size(600, 300))
     {
-        Controls.Add(UiTheme.Label("Удалить FST из системы?", new Rectangle(22, 72, 555, 34), 17, bold: true));
-        var lua = new FstCheckBox { Text = "Также удалить все добавленные Lua", Bounds = new Rectangle(22, 128, 555, 32), Checked = false };
+        Controls.Add(UiTheme.Label("Uninstall FST from this PC?", new Rectangle(22, 72, 555, 34), 17, bold: true));
+        var lua = new FstCheckBox { Text = "Also remove all added Lua scripts", Bounds = new Rectangle(22, 128, 555, 32), Checked = false };
         Controls.Add(lua);
         var status = UiTheme.Label("", new Rectangle(22, 177, 555, 36), 9, muted: true);
         Controls.Add(status);
-        var cancel = UiTheme.Button("Отмена", new Rectangle(22, 232, 265, 40));
+        var cancel = UiTheme.Button("Cancel", new Rectangle(22, 232, 265, 40));
         cancel.Click += (_, _) => Close();
         Controls.Add(cancel);
-        var remove = UiTheme.Button("Удалить FST", new Rectangle(303, 232, 275, 40), true);
+        var remove = UiTheme.Button("Uninstall FST", new Rectangle(303, 232, 275, 40), true);
         Controls.Add(remove);
         remove.Click += async (_, _) =>
         {
             if (JobService.InstallationActive)
             {
-                status.Text = L.T("Дождитесь окончания установки.");
+                UiTheme.SetText(status, "Wait for the installation to finish.");
                 return;
             }
             remove.Enabled = false;
@@ -55,7 +55,7 @@ internal sealed class UninstallForm : FstWindow
                 _ = Process.Start(start) ?? throw new IOException();
                 Application.Exit();
             }
-            catch { status.Text = L.T("Удаление не завершено. Проверьте доступ к файлам."); remove.Enabled = true; cancel.Enabled = true; }
+            catch { UiTheme.SetText(status, "Uninstall failed. Check file permissions."); remove.Enabled = true; cancel.Enabled = true; }
         };
     }
 }

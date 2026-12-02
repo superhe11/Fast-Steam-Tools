@@ -16,7 +16,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
     private Job GetJob(string jobId)
     {
         if (!jobs.TryGetValue(jobId, out var job))
-            throw new InvalidOperationException(L.T("Задание не найдено."));
+            throw new InvalidOperationException(L.T("Job not found."));
         if (job.State is not ("complete" or "partial" or "failed" or "cancelled") && activeBatch is { } batch && batch.JobId == jobId && batch.Snapshot() is { } snapshot)
             return job with
             {
@@ -32,13 +32,13 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
     public bool IsBusy => gate.CurrentCount == 0;
     public object Dispatch(string method, JsonElement args) => method switch
     {
-        "status" => new { installed = Installed(), busy = gate.CurrentCount == 0, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, loader = LuaLoader.Find(settings.SteamRoot) },
+        "status" => new { installed = Installed(), busy = gate.CurrentCount == 0, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations, loader = LuaLoader.Find(settings.SteamRoot) },
         "connect" => OpenConnection(),
         "cancelBatch" => new { cancellationRequested = CancelBatch(args.GetProperty("jobId").GetString()!) },
         "installBatch" => StartBatch(args.GetProperty("appids").EnumerateArray().Select(id => id.GetString()!).ToArray()),
         "install" => Start(args.GetProperty("appid").GetString()!),
         "job" => GetJob(args.GetProperty("jobId").GetString()!),
-        _ => throw new InvalidOperationException("Неизвестный метод FST.")
+        _ => throw new InvalidOperationException("Unknown FST method.")
     };
     private object OpenConnection()
     {
@@ -56,12 +56,12 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
         if (!gate.Wait(0))
         {
             SteamControl.End();
-            throw new InvalidOperationException(L.T("Установка уже идёт. Дождитесь завершения."));
+            throw new InvalidOperationException(L.T("An installation is already in progress. Please wait."));
         }
         var jobId = Guid.NewGuid().ToString("N");
         var operation = new BatchOperation(jobId, ids);
         operation.Update("preparing", ids[0]);
-        jobs[jobId] = new("installing", L.T("Установка Lua-загрузчика BetterSteamTools…"));
+        jobs[jobId] = new("installing", L.T("Installing the BetterSteamTools Lua loader…"));
         activeBatch = operation;
         _ = Task.Run(async () =>
         {
@@ -87,7 +87,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                 }, () => SteamControl.StopForBatchAsync(settings), (archive, id) =>
                 {
                     var installed = ManifestInstaller.Install(archive, id, settings.Plan(), Path.Combine(Settings.DataRoot, "backups"));
-                    Log("Установлена игра {0}: Lua — {1}, манифестов — {2}. Копия: {3}", id, installed.LuaFiles, installed.ManifestFiles, installed.BackupDirectory);
+                    Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", id, installed.LuaFiles, installed.ManifestFiles, installed.BackupDirectory);
                 }, () => SteamControl.StartAfterBatch(settings), settings.RestartAfterInstall, (state, id) =>
                 {
                     operation.Update(state, id);
@@ -104,7 +104,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             {
                 operation.Complete();
                 var cancelled = e is OperationCanceledException && operation.Token.IsCancellationRequested;
-                var message = cancelled ? L.T("Бандл отменён.") : Error(e);
+                var message = cancelled ? L.T("Batch cancelled.") : Error(e);
                 BatchReporting.Publish(() => jobs[jobId] = new(cancelled ? "cancelled" : "failed", message),
                     () => Log("{0}", message), () => (batchCompleted ?? notify)(message));
             }
@@ -115,7 +115,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                     if (Directory.Exists(directory))
                         Directory.Delete(directory, true);
                 }
-                catch (Exception e) { Log("Ошибка установки: {0}", e.Message); }
+                catch (Exception e) { Log("Installation failed: {0}", e.Message); }
                 finally { activeBatch = null; operation.Dispose(); gate.Release(); SteamControl.End(); }
             }
         });
@@ -133,10 +133,10 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
         if (!gate.Wait(0))
         {
             SteamControl.End();
-            throw new InvalidOperationException("Установка уже идёт. Дождитесь завершения.");
+            throw new InvalidOperationException("An installation is already in progress. Please wait.");
         }
         var id = Guid.NewGuid().ToString("N");
-        jobs[id] = new("downloading", L.T("Скачивание из Ryuu…"));
+        jobs[id] = new("downloading", L.T("Downloading from Ryuu…"));
         _ = Task.Run(async () =>
         {
             var archive = Path.Combine(Settings.DataRoot, id + ".zip");
@@ -144,27 +144,27 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             {
                 // Without a loader Steam ignores the Lua files, so set it up before spending a Ryuu download.
                 var loaderInstalled = false;
-                jobs[id] = new("installing", L.T("Установка Lua-загрузчика BetterSteamTools…"));
+                jobs[id] = new("installing", L.T("Installing the BetterSteamTools Lua loader…"));
                 loaderInstalled = await EnsureLoaderAsync(settings);
                 // Leftover proxies without OpenSteamTool.dll do not load Lua either: stop before the Ryuu download.
                 if (LuaLoader.Broken(settings.SteamRoot, LoaderStateFile))
                     throw new InvalidOperationException(LuaLoader.MissingMessage);
-                jobs[id] = new("downloading", L.T("Скачивание из Ryuu…"));
+                jobs[id] = new("downloading", L.T("Downloading from Ryuu…"));
                 using var client = new RyuuClient();
                 await client.DownloadAsync(appId, authKey, archive);
-                Log("Игра {0} скачана из Ryuu.", appId);
-                jobs[id] = new("installing", L.T("Установка Lua и манифестов…"));
+                Log("Game {0} downloaded from Ryuu.", appId);
+                jobs[id] = new("installing", L.T("Installing Lua and manifests…"));
                 var result = ManifestInstaller.Install(archive, appId, settings.Plan(), Path.Combine(Settings.DataRoot, "backups"));
-                Log("Установлена игра {0}: Lua — {1}, манифестов — {2}. Копия: {3}", appId, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
+                Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", appId, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
                 var unsupported = await UnsupportedSteamWarningAsync(settings);
                 if (settings.RestartAfterInstall)
                 {
-                    jobs[id] = new("restarting", L.T("Установлено. Steam перезапускается…"));
+                    jobs[id] = new("restarting", L.T("Installed. Restarting Steam…"));
                     await Task.Delay(1800);
                     await SteamControl.RestartAsync(settings);
                 }
-                jobs[id] = new("complete", unsupported ?? L.T(loaderInstalled && !settings.RestartAfterInstall ? "Добавлено. Перезапустите Steam, чтобы игра появилась в библиотеке." : "Добавлено в библиотеку"));
-                notify(unsupported ?? L.F("Игра {0} добавлена.", appId));
+                jobs[id] = new("complete", unsupported ?? L.T(loaderInstalled && !settings.RestartAfterInstall ? "Added. Restart Steam so the game appears in the library." : "Added to library"));
+                notify(unsupported ?? L.F("Game {0} added.", appId));
             }
             catch (Exception e)
             {
@@ -172,7 +172,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                     session.Reject(authKey);
                 var message = e is HttpRequestException or OperationCanceledException ? RyuuSession.SafeError(e) : L.T(e.Message);
                 jobs[id] = new("failed", message);
-                Log("Ошибка установки: {0}", message);
+                Log("Installation failed: {0}", message);
                 notify(message);
             }
             finally { try { File.Delete(archive); } catch { } gate.Release(); SteamControl.End(); }
@@ -193,16 +193,16 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             var files = LuaLoader.NeedsInstall(settings.SteamRoot, LoaderStateFile)
                 ? await LuaLoader.DownloadAndInstallAsync(settings.SteamRoot, Settings.DataRoot, LoaderStateFile, ct: ct) : [];
             if (files.Length > 0)
-                Log("BetterSteamTools {0} установлен в папку Steam: {1}", LuaLoader.Version, string.Join(", ", files.Select(Path.GetFileName)));
+                Log("BetterSteamTools {0} installed into the Steam folder: {1}", LuaLoader.Version, string.Join(", ", files.Select(Path.GetFileName)));
             var signatures = await LuaLoader.EnsureSignaturesAsync(settings.SteamRoot, ct: ct, log: Log);
             UnsupportedSteamFiles = signatures.Unsupported;
             if (signatures.Installed.Length > 0)
-                Log("Установлены файлы совместимости Steam: {0}", string.Join(", ", signatures.Installed));
+                Log("Steam compatibility files installed: {0}", string.Join(", ", signatures.Installed));
             if (signatures.Unsupported.Length > 0)
                 throw new InvalidOperationException(L.F(LuaLoader.UnsupportedMessage, string.Join(", ", signatures.Unsupported)));
             if (signatures.Unavailable.Length > 0)
             {
-                Log("Не удалось загрузить файлы совместимости Steam: {0}", string.Join(", ", signatures.Unavailable));
+                Log("Could not download Steam compatibility files: {0}", string.Join(", ", signatures.Unavailable));
                 throw new InvalidOperationException(LuaLoader.SignaturesUnavailableMessage);
             }
             return files.Length > 0 || signatures.Installed.Length > 0;

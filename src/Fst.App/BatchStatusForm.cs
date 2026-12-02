@@ -22,7 +22,7 @@ internal sealed class BatchStatusForm : FstWindow
             Font = UiTheme.Font(10),
             TabStop = true
         };
-        action = UiTheme.Button("Отменить бандл", new Rectangle(20, 275, 620, 35));
+        action = UiTheme.Button("Cancel batch", new Rectangle(20, 275, 620, 35));
         action.Click += (_, _) =>
         {
             if (jobId == null)
@@ -30,7 +30,7 @@ internal sealed class BatchStatusForm : FstWindow
             else if (cancel(jobId))
             {
                 action.Enabled = false;
-                action.Text = L.T("Отмена…");
+                UiTheme.SetText(action, "Cancelling…");
             }
         };
         Controls.Add(message);
@@ -48,14 +48,14 @@ internal sealed class BatchStatusForm : FstWindow
     {
         jobId = status.JobId;
         message.Text = status.Job.Message;
-        action.Text = L.T(status.Job.CancellationRequested ? "Отмена…" : "Отменить бандл");
+        UiTheme.SetText(action, status.Job.CancellationRequested ? "Cancelling…" : "Cancel batch");
         action.Enabled = status.Job.CanCancel;
     }
     public void ShowResult(string text)
     {
         jobId = null;
         message.Text = text.Replace("\n", Environment.NewLine);
-        action.Text = "OK";
+        UiTheme.SetText(action, "OK");
         action.Enabled = true;
         Show();
         Activate();

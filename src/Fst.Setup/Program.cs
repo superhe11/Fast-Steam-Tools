@@ -71,16 +71,15 @@ internal sealed class SetupForm : FstWindow
         FormClosing += (_, e) => { if (busy) e.Cancel = true; };
         RefreshLabels();
     }
-    private string T(string ru, string en) => L.Language == "en" ? en : ru;
     private void RefreshLabels()
     {
-        heading.Text = installed ? T("Установка завершена", "Installation complete") : T("Установка Fast Steam Tools", "Install Fast Steam Tools");
-        details.Text = installed ? T("Нажмите «Готово», чтобы открыть FST.", "Click Done to open FST.") : "";
+        heading.Text = installed ? L.T("Installation complete") : L.T("Install Fast Steam Tools");
+        details.Text = installed ? L.T("Click Done to open FST.") : "";
         details.Visible = installed;
         startup.Visible = !installed;
-        startup.Text = T("Запускать вместе с Windows", "Start with Windows");
-        cancel.Text = installed ? T("Закрыть", "Close") : T("Отмена", "Cancel");
-        install.Text = busy ? T("Установка…", "Installing…") : installed ? T("Готово", "Done") : T("Установить", "Install");
+        startup.Text = L.T("Start with Windows");
+        cancel.Text = installed ? L.T("Close") : L.T("Cancel");
+        install.Text = busy ? L.T("Installing…") : installed ? L.T("Done") : L.T("Install");
         if (!busy)
             status.Text = installed ? "" : destination;
     }
@@ -93,7 +92,7 @@ internal sealed class SetupForm : FstWindow
                 Process.Start(new ProcessStartInfo(destination, "--show") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(destination)! });
                 Close();
             }
-            catch (Exception e) { status.Text = T("Не удалось открыть FST: ", "Could not open FST: ") + e.Message; }
+            catch (Exception e) { status.Text = L.T("Could not open FST: ") + e.Message; }
             return;
         }
         busy = true;
@@ -148,11 +147,11 @@ internal sealed class SetupForm : FstWindow
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(300));
                 await process.WaitForExitAsync(timeout.Token);
                 if (process.ExitCode != 0)
-                    throw new IOException(T("Не удалось настроить FST. Подробности в логах.", "Could not configure FST. See the logs for details."));
+                    throw new IOException(L.T("Could not configure FST. See the logs for details."));
             }
             installed = true;
         }
-        catch (Exception e) { status.Text = T("Ошибка установки: ", "Installation failed: ") + e.Message; }
-        finally { busy = false; install.Enabled = true; cancel.Enabled = true; startup.Enabled = true; if (installed) RefreshLabels(); else install.Text = T("Повторить", "Retry"); }
+        catch (Exception e) { status.Text = L.T("Installation failed: ") + e.Message; }
+        finally { busy = false; install.Enabled = true; cancel.Enabled = true; startup.Enabled = true; if (installed) RefreshLabels(); else install.Text = L.T("Retry"); }
     }
 }

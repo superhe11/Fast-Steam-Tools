@@ -15,7 +15,14 @@ internal static class Program
         {
             var importIndex = Array.IndexOf(args, "--ryuu-config");
             var settings = Settings.Load(importIndex >= 0 ? args[importIndex + 1] : null);
+            L.Reload(Path.Combine(AppContext.BaseDirectory, "locales"), Path.Combine(Settings.DataRoot, "locales"));
             L.Language = settings.Language;
+            foreach (var error in L.LoadErrors)
+                try
+                {
+                    JobService.Log("Could not load locale: {0}", error);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (args.Contains("--preview-en"))
                 L.Language = "en";
             if (args.Contains("--install-user"))
@@ -34,7 +41,7 @@ internal static class Program
                         JobService.EnsureLoaderAsync(settings, budget.Token).GetAwaiter().GetResult();
                         loaderReady = true;
                     }
-                    catch (Exception e) { JobService.Log("Не удалось установить BetterSteamTools: {0}", e.Message); Environment.ExitCode = 1; }
+                    catch (Exception e) { JobService.Log("Could not install BetterSteamTools: {0}", e.Message); Environment.ExitCode = 1; }
                 if (loaderReady && args.Contains("--restart-steam") && File.Exists(Path.Combine(settings.SteamRoot, "steam.exe")))
                     SteamControl.RestartAsync(settings).GetAwaiter().GetResult();
                 return;
@@ -55,7 +62,7 @@ internal static class Program
             {
                 var original = L.Language;
                 L.Language = "ru";
-                JobService.Log("Проверка языка логов.");
+                JobService.Log("Log language check.");
                 var ru = File.ReadAllText(Path.Combine(Settings.DataRoot, "fst.log")).Contains("Проверка языка логов.");
                 L.Language = "en";
                 AppLog.Rebuild();
@@ -229,7 +236,7 @@ internal static class Program
                     throw new InvalidOperationException("Укажите папку Steam в настройках FST.");
                 SteamControl.EnsureDebugMarker(settings);
                 Startup.Set(true);
-                JobService.Log("Настройка завершена: автозапуск включён, Steam подготовлен.");
+                JobService.Log("Setup complete: startup enabled, Steam prepared.");
             }
             using var mutex = new Mutex(true, @"Local\FST.Tray." + Environment.UserName, out var first);
             if (args.Contains("--rollback-steam"))
@@ -237,7 +244,7 @@ internal static class Program
                 // Same rollback as the main window button, for diagnostics and scripted checks. It holds the tray mutex,
                 // so a running tray cannot install games or the loader while Steam is being replaced.
                 if (!first)
-                    throw new InvalidOperationException("FST уже запущен. Откатите Steam кнопкой в окне FST.");
+                    throw new InvalidOperationException("FST is already running. Roll Steam back with the button in the FST window.");
                 var rollback = SteamControl.DowngradeAsync(settings, text => JobService.Log("{0}", text)).GetAwaiter().GetResult();
                 File.WriteAllText(Path.Combine(Settings.DataRoot, "rollback-check.json"), JsonSerializer.Serialize(new
                 {
@@ -256,7 +263,7 @@ internal static class Program
         {
             Environment.ExitCode = 1;
             Directory.CreateDirectory(Settings.DataRoot);
-            JobService.Log("Сбой FST: {0}", e.GetType().Name + ": " + L.T(e.Message));
+            JobService.Log("FST error: {0}", e.GetType().Name + ": " + L.T(e.Message));
             if (!args.Contains("--background"))
                 MessageBox.Show(L.T(e.Message), "FST", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -296,10 +303,10 @@ internal sealed class TrayContext : ApplicationContext
         dispatcher.CreateControl();
         session = new RyuuSession();
         var menu = new ContextMenuStrip { BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10), ShowImageMargin = false, Renderer = new FstMenuRenderer() };
-        menu.Items.Add(L.T("Открыть FST"), null, (_, _) => ShowSettings());
-        menu.Items.Add(L.T("Подключить Ryuu"), null, (_, _) => ShowConnection());
-        menu.Items.Add(L.T("Открыть логи"), null, (_, _) => Shell.OpenLogs());
-        menu.Items.Add(L.T("Перезапустить Steam"), null, async (_, _) =>
+        menu.Items.Add("Open FST", null, (_, _) => ShowSettings());
+        menu.Items.Add("Connect Ryuu", null, (_, _) => ShowConnection());
+        menu.Items.Add("Open logs", null, (_, _) => Shell.OpenLogs());
+        menu.Items.Add("Restart Steam", null, async (_, _) =>
         {
             var acquired = false;
             try
@@ -322,15 +329,18 @@ internal sealed class TrayContext : ApplicationContext
                 batchForm = new BatchStatusForm(jobs.CancelBatch);
             batchForm.ShowResult(text);
         }));
-        menu.Items.Add(L.T("Выход"), null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Идёт откат Steam. Дождитесь завершения.")); else if (jobs.IsBusy) Notify(L.T("Дождитесь окончания установки.")); else ExitThread(); });
+        menu.Items.Add("Exit", null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
+        foreach (ToolStripItem item in menu.Items)
+            item.Tag = item.Text;
+        TranslateMenu();
         L.Changed += TranslateMenu;
         void TranslateMenu()
         {
             foreach (ToolStripItem item in menu.Items)
-                item.Text = L.T(item.Text ?? "");
+                item.Text = L.T((string?)item.Tag ?? "");
         }
         injector = new CdpInjector(jobs);
-        _ = Task.Run(async () => { try { await injector.RunAsync(cancellation.Token); } catch (OperationCanceledException) { } catch (Exception e) { JobService.Log("Ошибка внедрения интерфейса: {0}", e.Message); } });
+        _ = Task.Run(async () => { try { await injector.RunAsync(cancellation.Token); } catch (OperationCanceledException) { } catch (Exception e) { JobService.Log("Store UI injection failed: {0}", e.Message); } });
         timer.Tick += (_, _) =>
         {
             form?.RefreshStatus();
@@ -356,8 +366,8 @@ internal sealed class TrayContext : ApplicationContext
             settings.RyuuImportAttempted = true;
             settings.Save();
         }
-        _ = Task.Run(async () => { try { await session.MaintainAsync(cancellation.Token); } catch (OperationCanceledException) { } catch { JobService.Log("Проверка подключения Ryuu остановлена."); } });
-        JobService.Log("FST запущен. Источник: Ryuu. Подключение хранится в хранилище Windows.");
+        _ = Task.Run(async () => { try { await session.MaintainAsync(cancellation.Token); } catch (OperationCanceledException) { } catch { JobService.Log("Ryuu connection maintenance stopped."); } });
+        JobService.Log("FST started. Source: Ryuu. Connection stored in Windows Credential Manager.");
         if (File.Exists(Path.Combine(settings.SteamRoot, "steam.exe")))
             _ = Task.Run(async () =>
             {
@@ -378,7 +388,7 @@ internal sealed class TrayContext : ApplicationContext
                     catch (Exception e)
                     {
                         retryRestart |= acquired;
-                        JobService.Log("Не удалось установить BetterSteamTools: {0}", e.Message);
+                        JobService.Log("Could not install BetterSteamTools: {0}", e.Message);
                         if (attempt == 2)
                             Notify(L.T(e.Message));
                     }

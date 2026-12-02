@@ -162,10 +162,10 @@ public static class LumaBackend
             {
                 result = ProcessRunner.CaptureAsync("python3", args.ToArray(), timeoutSeconds: 120).GetAwaiter().GetResult();
             }
-            catch (System.ComponentModel.Win32Exception) { throw new IOException(L.T("Установите Python 3 для запуска инструмента lumalinux.")); }
+            catch (System.ComponentModel.Win32Exception) { throw new IOException(L.T("Install Python 3 to run the lumalinux tool.")); }
             // Output can contain depot keys. Do not copy it to logs or UI.
             if (result.Code != 0)
-                throw new IOException(L.T("Инструмент lumalinux завершился с ошибкой. Файлы Steam не изменены."));
+                throw new IOException(L.T("The lumalinux tool failed. Steam files were not changed."));
             var missing = new List<string>();
             if (!File.Exists(Lua(appId)))
                 missing.Add("config/stplug-in/" + appId + ".lua");
@@ -174,7 +174,7 @@ public static class LumaBackend
             if (!File.Exists(Config))
                 missing.Add("config.yaml");
             if (missing.Count > 0)
-                throw new IOException(L.F("Инструмент lumalinux не создал файлы: {0}. Файлы Steam не изменены.", string.Join(", ", missing)));
+                throw new IOException(L.F("The lumalinux tool did not create: {0}. Steam files were not changed.", string.Join(", ", missing)));
             foreach (var path in Directory.EnumerateFiles(Path.Combine(work, "validated/manifests")))
                 if (!File.Exists(Path.Combine(SteamRoot, "depotcache", Path.GetFileName(path))))
                     throw new IOException("Incomplete lumalinux manifest deployment.");

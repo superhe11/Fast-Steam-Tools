@@ -22,13 +22,13 @@ public static class BatchReporting
     {
         var count = result.Items.Count(item => item.Installed);
         var state = result.Cancelled ? "cancelled" : count == 0 ? "failed" : count == total && result.LifecycleError == null ? "complete" : "partial";
-        var message = Localization.F("Бандл: установлено {0} из {1}.", count, total);
+        var message = Localization.F("Bundle: installed {0} of {1}.", count, total);
         if (result.Cancelled)
-            message = Localization.T("Бандл отменён.") + "\n" + message;
+            message = Localization.T("Batch cancelled.") + "\n" + message;
         if (result.LifecycleError != null)
             message += "\n" + result.LifecycleError;
         if (count > 0 && steamLeftClosed)
-            message += "\n" + Localization.T("Steam оставлен закрытым.");
+            message += "\n" + Localization.T("Steam has been left closed.");
         if (warning != null)
             message += "\n" + warning;
         foreach (var item in result.Items.Where(item => !item.Installed))

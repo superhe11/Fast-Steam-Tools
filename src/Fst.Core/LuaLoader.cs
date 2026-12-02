@@ -16,8 +16,8 @@ public static class LuaLoader
     // Proxy DLLs that Lua loaders (BetterSteamTools, SteamTools) place next to steam.exe. Stock Steam ships none of them,
     // so without one of these files Steam never reads config/lua and installed games stay invisible in the library.
     public static readonly string[] Markers = ["OpenSteamTool.dll", "xinput1_4.dll", "dwmapi.dll", "hid.dll"];
-    public const string MissingMessage = "Lua-загрузчик не найден в папке Steam: без него Steam не видит добавленные игры. Установите BetterSteamTools (dwmapi.dll, xinput1_4.dll и OpenSteamTool.dll рядом с steam.exe) или выберите правильную папку Steam в «Каталогах».";
-    public const string UnsupportedMessage = "BetterSteamTools пока не поддерживает установленную версию Steam ({0}): Steam показывает ошибки BetterSteamTools, а добавленные игры появятся в библиотеке только после выхода обновления BetterSteamTools.";
+    public const string MissingMessage = "No Lua loader was found in the Steam folder, so Steam cannot see added games. Install BetterSteamTools (dwmapi.dll, xinput1_4.dll and OpenSteamTool.dll next to steam.exe) or select the correct Steam folder in Folders.";
+    public const string UnsupportedMessage = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.";
     // Pinned release: the archive hash is checked before anything is written into the Steam folder.
     public const string Source = "madoiscool/BetterSteamTools";
     public const string Version = "1.0.4";
@@ -27,7 +27,7 @@ public static class LuaLoader
     // BetterSteamTools hooks Steam through signatures (pattern) and an IPC spec (ipc) published per steamclient64.dll/steamui.dll build.
     private static readonly (string Channel, string Component, string File)[] Components = [("pattern", "steamclient", "steamclient64.dll"), ("pattern", "steamui", "steamui.dll"), ("ipc", "steamclient", "steamclient64.dll")];
     private static readonly string[] TrackerMirrors = ["https://raw.githubusercontent.com/madoiscool/steam-monitor/{0}/{1}/{2}.toml", "https://cdn.jsdelivr.net/gh/madoiscool/steam-monitor@{0}/{1}/{2}.toml", "https://git.lua.tools/luatools/steam-monitor/raw/branch/{0}/{1}/{2}.toml"];
-    public const string SignaturesUnavailableMessage = "Не удалось подготовить файлы совместимости Steam. Проверьте интернет и повторите. Подробности в логах.";
+    public const string SignaturesUnavailableMessage = "Could not prepare Steam compatibility files. Check the internet connection and try again. See the logs for details.";
 
     /// <summary>Downloads validated metadata into the loader's cache before Steam starts. Existing valid cache works offline.</summary>
     public static async Task<SignatureInstallation> EnsureSignaturesAsync(string steamRoot, HttpClient? httpClient = null, CancellationToken ct = default, Action<string, object?[]>? log = null)
@@ -50,7 +50,7 @@ public static class LuaLoader
                 var key = channel + "/" + component;
                 if (!File.Exists(source))
                 {
-                    log?.Invoke("Файл Steam не найден: {0}", [source]);
+                    log?.Invoke("Steam file not found: {0}", [source]);
                     unavailable.Add(file);
                     continue;
                 }
@@ -58,7 +58,7 @@ public static class LuaLoader
                 using (var stream = File.OpenRead(source))
                     hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
                 observed.TryAdd(source, hash);
-                log?.Invoke("Подготовка совместимости Steam: {0}, SHA-256 {1}, каталог {2}", [key, hash, steamRoot]);
+                log?.Invoke("Preparing Steam compatibility: {0}, SHA-256 {1}, directory {2}", [key, hash, steamRoot]);
                 var directory = Path.Combine(steamRoot, "opensteamtool", channel, component);
                 var cache = Path.Combine(directory, hash + ".toml");
                 // Reject links before reading or writing cache files outside the selected Steam root.
@@ -69,20 +69,20 @@ public static class LuaLoader
                 {
                     if (File.Exists(cache) && new FileInfo(cache).Length <= 2 * 1024 * 1024 && UsableTrackerToml(channel, await File.ReadAllTextAsync(cache, ct)))
                     {
-                        log?.Invoke("Используется кэш совместимости Steam: {0}", [cache]);
+                        log?.Invoke("Using Steam compatibility cache: {0}", [cache]);
                         continue;
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    log?.Invoke("Не удалось прочитать кэш совместимости Steam: {0}: {1}", [cache, e.Message]);
+                    log?.Invoke("Could not read Steam compatibility cache: {0}: {1}", [cache, e.Message]);
                 }
                 // Match the exact Steam DLL hash: metadata for a different build is never substituted.
                 if (BundledTrackerToml(channel, component, hash) is { } bundled)
                 {
                     await SaveTrackerCacheAsync(source, hash, cache, bundled, ct);
                     installed.Add(key);
-                    log?.Invoke("Установлен встроенный файл совместимости Steam: {0}", [cache]);
+                    log?.Invoke("Installed bundled Steam compatibility file: {0}", [cache]);
                     continue;
                 }
                 var missing = 0;
@@ -98,7 +98,7 @@ public static class LuaLoader
                         using var request = new HttpRequestMessage(HttpMethod.Get, url);
                         request.Headers.UserAgent.ParseAdd("FST/0.1");
                         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attempt.Token);
-                        log?.Invoke("Зеркало совместимости Steam: {0}: HTTP {1}, тип {2}, размер {3}", [url, (int)response.StatusCode, response.Content.Headers.ContentType?.ToString() ?? "?", response.Content.Headers.ContentLength?.ToString() ?? "?"]);
+                        log?.Invoke("Steam compatibility mirror: {0}: HTTP {1}, type {2}, size {3}", [url, (int)response.StatusCode, response.Content.Headers.ContentType?.ToString() ?? "?", response.Content.Headers.ContentLength?.ToString() ?? "?"]);
                         if (response.StatusCode == HttpStatusCode.NotFound)
                         {
                             missing++;
@@ -107,7 +107,7 @@ public static class LuaLoader
                         response.EnsureSuccessStatusCode();
                         if (response.Content.Headers.ContentLength > 2 * 1024 * 1024)
                         {
-                            log?.Invoke("Ответ совместимости Steam превышает 2 МиБ: {0}", [url]);
+                            log?.Invoke("Steam compatibility response exceeds 2 MiB: {0}", [url]);
                             continue;
                         }
                         await using var body = await response.Content.ReadAsStreamAsync(attempt.Token);
@@ -123,32 +123,32 @@ public static class LuaLoader
                         var text = new System.Text.UTF8Encoding(false, true).GetString(buffer.ToArray()).TrimStart('\uFEFF');
                         if (!UsableTrackerToml(channel, text))
                         {
-                            log?.Invoke("Зеркало вернуло неверный TOML совместимости Steam: {0}, байт {1}", [url, buffer.Length]);
+                            log?.Invoke("Mirror returned invalid Steam compatibility TOML: {0}, bytes {1}", [url, buffer.Length]);
                             continue;
                         }
                         // Steam may have updated while metadata was being fetched. Never claim the old build is ready.
                         writing = true;
                         await SaveTrackerCacheAsync(source, hash, cache, text, attempt.Token);
                         installed.Add(key);
-                        log?.Invoke("Файл совместимости Steam сохранён: {0}", [cache]);
+                        log?.Invoke("Steam compatibility file saved: {0}", [cache]);
                         saved = true;
                         break;
                     }
                     catch (Exception e) when (e is HttpRequestException or InvalidDataException or System.Text.DecoderFallbackException)
                     {
-                        log?.Invoke("Ошибка зеркала совместимости Steam: {0}: {1}", [url, e.GetBaseException().Message]);
+                        log?.Invoke("Steam compatibility mirror error: {0}: {1}", [url, e.GetBaseException().Message]);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        log?.Invoke("Таймаут зеркала совместимости Steam: {0}, лимит {1} с", [url, budget.IsCancellationRequested ? 120 : 12]);
+                        log?.Invoke("Steam compatibility mirror timed out: {0}, limit {1} s", [url, budget.IsCancellationRequested ? 120 : 12]);
                     }
                     catch (IOException e) when (!writing)
                     {
-                        log?.Invoke("Ошибка зеркала совместимости Steam: {0}: {1}", [url, e.GetBaseException().Message]);
+                        log?.Invoke("Steam compatibility mirror error: {0}: {1}", [url, e.GetBaseException().Message]);
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
-                        log?.Invoke("Ошибка чтения или записи совместимости Steam: {0}: {1}", [cache, e.Message]);
+                        log?.Invoke("Steam compatibility read or write error: {0}: {1}", [cache, e.Message]);
                         throw;
                     }
                 }
@@ -263,7 +263,7 @@ public static class LuaLoader
     public static async Task<string[]> DownloadAndInstallAsync(string steamRoot, string tempDirectory, string stateFile, HttpClient? httpClient = null, CancellationToken ct = default)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
-            throw new FileNotFoundException("steam.exe не найден.");
+            throw new FileNotFoundException("steam.exe was not found.");
         Directory.CreateDirectory(tempDirectory);
         var archive = Path.Combine(tempDirectory, "opensteamtool-" + Guid.NewGuid().ToString("N") + ".zip");
         var client = httpClient ?? new HttpClient();
@@ -278,12 +278,12 @@ public static class LuaLoader
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
                 response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength > 16L * 1024 * 1024)
-                    throw new InvalidDataException("Архив BetterSteamTools превышает допустимый размер.");
+                    throw new InvalidDataException("The BetterSteamTools archive is too large.");
                 await using var source = await response.Content.ReadAsStreamAsync(budget.Token);
                 await using var target = File.Create(archive);
                 await source.CopyToAsync(target, budget.Token);
                 if (target.Length > 16L * 1024 * 1024)
-                    throw new InvalidDataException("Архив BetterSteamTools превышает допустимый размер.");
+                    throw new InvalidDataException("The BetterSteamTools archive is too large.");
             }
             return Install(archive, steamRoot, stateFile);
         }
@@ -302,10 +302,10 @@ public static class LuaLoader
     public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
-            throw new FileNotFoundException("steam.exe не найден.");
+            throw new FileNotFoundException("steam.exe was not found.");
         using (var stream = File.OpenRead(archive))
             if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Контрольная сумма архива BetterSteamTools не совпадает.");
+                throw new InvalidDataException("The BetterSteamTools archive checksum does not match.");
         using var zip = ZipFile.OpenRead(archive);
         var payload = Files.Select(name =>
         {

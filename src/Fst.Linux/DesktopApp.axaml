@@ -2,7 +2,7 @@
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Window"><Setter Property="Background" Value="#111111"/><Setter Property="Foreground" Value="#e6e6de"/><Setter Property="FontFamily" Value="DejaVu Sans Mono,monospace"/><Setter Property="FontSize" Value="13"/></Style>
-    <Style Selector="Button"><Setter Property="Background" Value="#242424"/><Setter Property="BorderBrush" Value="#3e3e3b"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="0"/><Setter Property="MinHeight" Value="38"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="FontWeight" Value="Bold"/></Style>
+    <Style Selector="Button"><Setter Property="Background" Value="#242424"/><Setter Property="BorderBrush" Value="#3e3e3b"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="0"/><Setter Property="MinHeight" Value="38"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="FontWeight" Value="Bold"/></Style>
     <Style Selector="Button.primary"><Setter Property="Background" Value="#e6e6de"/><Setter Property="Foreground" Value="#111111"/><Setter Property="BorderThickness" Value="0"/></Style>
     <Style Selector="TextBox"><Setter Property="Background" Value="#242424"/><Setter Property="BorderBrush" Value="#3e3e3b"/><Setter Property="CornerRadius" Value="0"/><Setter Property="Padding" Value="12,10"/><Setter Property="MinHeight" Value="40"/></Style>
     <Style Selector="ListBox"><Setter Property="Background" Value="#171717"/><Setter Property="BorderBrush" Value="#3e3e3b"/><Setter Property="BorderThickness" Value="1"/></Style>

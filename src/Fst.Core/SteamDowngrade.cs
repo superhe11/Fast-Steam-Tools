@@ -33,7 +33,7 @@ public static class SteamDowngrade
     {
         var builds = new List<ulong>();
         foreach (var url in TrackerReadmes)
-            builds.Add(ulong.Parse(StableFromReadme(await GetStringAsync(client, url, ct)) ?? throw new InvalidDataException("Трекер BetterSteamTools не сообщил поддерживаемую версию Steam.")));
+            builds.Add(ulong.Parse(StableFromReadme(await GetStringAsync(client, url, ct)) ?? throw new InvalidDataException("The BetterSteamTools tracker did not report a supported Steam build.")));
         // Signatures and IPC specs are published per build, so the older of the two newest builds is covered by both.
         return builds.Min().ToString();
     }
@@ -56,20 +56,20 @@ public static class SteamDowngrade
             if (found != null && ulong.Parse(found) > ulong.Parse(version))
                 break;
         }
-        throw new InvalidDataException("Список файлов этой версии Steam не найден в архиве.");
+        throw new InvalidDataException("The file list of this Steam build was not found in the archive.");
     }
 
     private static async Task RequirePackagesAsync(string manifest, HttpClient client, CancellationToken ct)
     {
         var packages = ManifestPackages(manifest);
         if (packages.Length == 0 || packages.Any(p => !Regex.IsMatch(p, @"^[\w.\-]+$")))
-            throw new InvalidDataException("Повреждён список файлов Steam.");
+            throw new InvalidDataException("The Steam file list is corrupted.");
         foreach (var package in packages)
         {
             using var request = new HttpRequestMessage(HttpMethod.Head, PackageCdn + package);
             using var response = await client.SendAsync(request, ct);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new InvalidDataException("Valve больше не раздаёт файлы этой версии Steam.");
+                throw new InvalidDataException("Valve no longer serves the files of this Steam build.");
         }
     }
 

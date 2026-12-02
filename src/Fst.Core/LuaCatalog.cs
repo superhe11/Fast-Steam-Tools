@@ -9,11 +9,11 @@ public static class LuaCatalog
     public static void Remove(string appId, IEnumerable<string> directories, string backupRoot)
     {
         ManifestInstaller.ValidateAppId(appId);
-        var entry = List(directories).SingleOrDefault(e => e.AppId == appId) ?? throw new FileNotFoundException("Lua уже удалён.");
+        var entry = List(directories).SingleOrDefault(e => e.AppId == appId) ?? throw new FileNotFoundException("Lua has already been removed.");
         foreach (var path in entry.Paths)
             for (string? p = path; p != null; p = Path.GetDirectoryName(p))
                 if ((File.Exists(p) || Directory.Exists(p)) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Путь Lua содержит ссылку.");
+                    throw new IOException("The Lua path contains a link.");
         var backup = Path.Combine(backupRoot, "removed-" + appId + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(backup);
         var copies = entry.Paths.Select((p, i) => (Target: p, Backup: Path.Combine(backup, i + ".lua"))).ToArray();

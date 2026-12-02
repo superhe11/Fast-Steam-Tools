@@ -28,13 +28,14 @@ class Element {
     return null;
   }
 }
-async function fixture({ pathname = '/bundle/123/', batchInstall = true, batchCancel = true, apps = ['10', '20, 30', '10'], installed = [], earlyDocument = false } = {}) {
+async function fixture({ pathname = '/bundle/123/', batchInstall = true, batchCancel = true, apps = ['10', '20, 30', '10'], installed = [], earlyDocument = false, language = 'ru' } = {}) {
   const host = new Element('host');
   const window = {};
   const calls = [];
   const timers = [];
   let interval;
-  let currentStatus = { installed, connected: true, batchInstall, batchCancel };
+  const locale = code => JSON.parse(fs.readFileSync(path.join(__dirname, `../src/Fst.Core/Locales/${code}.json`), 'utf8')).store;
+  let currentStatus = { installed, connected: true, batchInstall, batchCancel, language, translations: locale(language) };
   if (batchInstall === null) delete currentStatus.batchInstall;
   let job = { state: 'downloading', message: '' };
   const document = {
@@ -258,5 +259,24 @@ for (const state of ['partial', 'failed', 'cancelled']) {
     assert.equal(f.host.querySelector('button').disabled, false);
     assert.equal(f.host.querySelector('[data-fst-message]').hidden, true);
     assert.equal(f.host.children[0].dataset.error, 'false');
+  });
+}
+
+for (const [language, bundle, cancel] of [
+  ['en', 'Add bundle to library', 'Cancel batch'],
+  ['be', 'Дадаць бандл у бібліятэку', 'Скасаваць бандл']
+]) {
+  test(`store uses ${language} labels supplied by backend and follows language changes`, async () => {
+    const f = await fixture({ language });
+    assert.equal(f.host.querySelector('button').textContent, bundle);
+    const pending = f.host.querySelector('button').listeners.click();
+    await f.flush(); await pending;
+    await f.refresh({ state: 'downloading', canCancel: true });
+    assert.equal(f.host.querySelector('[data-fst-cancel]').textContent, cancel);
+    await f.refresh({ state: 'downloading', canCancel: true }, {
+      language: 'custom', translations: { 'Cancel batch': 'Custom cancel', 'Downloading manifest…': 'Custom download' }
+    });
+    assert.equal(f.host.querySelector('button').textContent, 'Custom download');
+    assert.equal(f.host.querySelector('[data-fst-cancel]').textContent, 'Custom cancel');
   });
 }

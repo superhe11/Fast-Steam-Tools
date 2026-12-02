@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 
 namespace Fst.App;
 
@@ -6,8 +7,44 @@ internal static class UiTheme
 {
     public static readonly Color Background = Color.FromArgb(17, 17, 17), Surface = Color.FromArgb(23, 23, 23), Elevated = Color.FromArgb(36, 36, 36), Hover = Color.FromArgb(43, 43, 43), Ink = Color.FromArgb(230, 230, 222), Muted = Color.FromArgb(143, 143, 138), Border = Color.FromArgb(62, 62, 59);
     public static Font Font(float size = 10, FontStyle style = FontStyle.Regular) => new("Consolas", size, style);
-    public static Label Label(string text, Rectangle bounds, float size = 10, bool muted = false, bool bold = false) => new() { Text = L.T(text), Bounds = bounds, Font = Font(size, bold ? FontStyle.Bold : FontStyle.Regular), ForeColor = muted ? Muted : Ink, BackColor = Color.Transparent };
-    public static FstButton Button(string text, Rectangle bounds, bool primary = false) => new() { Text = L.T(text), Bounds = bounds, Primary = primary };
+    public static Label Label(string text, Rectangle bounds, float size = 10, bool muted = false, bool bold = false) => Localized(new Label { Bounds = bounds, Font = Font(size, bold ? FontStyle.Bold : FontStyle.Regular), ForeColor = muted ? Muted : Ink, BackColor = Color.Transparent }, text);
+    public static FstButton Button(string text, Rectangle bounds, bool primary = false) => Localized(new FstButton { Bounds = bounds, Primary = primary }, text);
+    private sealed class TextState(string key)
+    {
+        public string Key = key;
+        public bool Applying;
+    }
+    private static readonly ConditionalWeakTable<Control, TextState> textStates = new();
+    private static T Localized<T>(T control, string key) where T : Control
+    {
+        SetText(control, key);
+        return control;
+    }
+    public static void SetText(Control control, string key)
+    {
+        var state = textStates.GetValue(control, c =>
+        {
+            var created = new TextState(key);
+            c.TextChanged += (_, _) => { if (!created.Applying) created.Key = c.Text; };
+            return created;
+        });
+        state.Key = key;
+        Translate(control);
+    }
+    public static void Translate(Control control)
+    {
+        if (!textStates.TryGetValue(control, out var state))
+        {
+            SetText(control, control.Text);
+            return;
+        }
+        state.Applying = true;
+        try
+        {
+            control.Text = L.T(state.Key);
+        }
+        finally { state.Applying = false; }
+    }
     public static FstCard Card(Rectangle bounds) => new() { Bounds = bounds };
     public static FstInput Input(string value, Rectangle bounds) => new() { Text = value, Bounds = bounds };
 }
@@ -86,11 +123,22 @@ internal class FstWindow : Form
         Controls.Add(mark);
         var heading = UiTheme.Label("Fast Steam Tools", new Rectangle(52, 15, size.Width - 220, 25), 12, bold: true);
         Controls.Add(heading);
-        languageButton = UiTheme.Button(L.Language == "ru" ? "RU / en" : "ru / EN", new Rectangle(size.Width - 144, 12, 82, 28));
+        languageButton = UiTheme.Button(L.Language.ToUpperInvariant() + " ▾", new Rectangle(size.Width - 144, 12, 82, 28));
         Controls.Add(languageButton);
-        languageButton.Click += (_, _) => L.Language = L.Language == "ru" ? "en" : "ru";
+        var languages = new ContextMenuStrip();
+        languageButton.Click += (_, _) =>
+        {
+            languages.Items.Clear();
+            foreach (var locale in L.AvailableLanguages)
+            {
+                var item = new ToolStripMenuItem(locale.Name) { Checked = locale.Code == L.Language };
+                item.Click += (_, _) => L.Language = locale.Code;
+                languages.Items.Add(item);
+            }
+            languages.Show(languageButton, new Point(0, languageButton.Height));
+        };
         L.Changed += Translate;
-        FormClosed += (_, _) => L.Changed -= Translate;
+        FormClosed += (_, _) => { L.Changed -= Translate; languages.Dispose(); };
         var close = UiTheme.Button("×", new Rectangle(size.Width - 48, 12, 28, 28));
         close.Click += (_, _) => Close();
         Controls.Add(close);
@@ -104,19 +152,19 @@ internal class FstWindow : Form
     }
     private void Translate()
     {
-        Text = L.T(Text);
+        UiTheme.Translate(this);
         void Visit(Control parent)
         {
             foreach (Control child in parent.Controls)
             {
                 if (child is not TextBox and not FstInput)
-                    child.Text = L.T(child.Text);
+                    UiTheme.Translate(child);
                 if (child is not FstInput)
                     Visit(child);
             }
         }
         Visit(this);
-        languageButton.Text = L.Language == "ru" ? "RU / en" : "ru / EN";
+        languageButton.Text = L.Language.ToUpperInvariant() + " ▾";
     }
     protected override void OnPaint(PaintEventArgs e)
     {
