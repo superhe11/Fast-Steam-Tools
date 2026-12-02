@@ -24,6 +24,33 @@ internal static class NewsUiTests
 
     private static void RunOnUiThread(string root, Action<bool, string> check)
     {
+        var locales = Path.Combine(root, "long-tray-locale");
+        Directory.CreateDirectory(locales);
+        var template = new string('a', 126) + "😀 {0} unread messages";
+        File.WriteAllText(Path.Combine(locales, "zz.json"), JsonSerializer.Serialize(new
+        {
+            code = "zz",
+            name = "Long tray",
+            steamLanguage = "english",
+            messages = new Dictionary<string, string> { ["FST: {0} unread messages"] = template }
+        }));
+        var previousLanguage = Localization.Language;
+        try
+        {
+            Localization.Reload(locales);
+            Localization.Language = "zz";
+            var tooltip = TrayContext.NewsTrayText(1);
+            using var icon = new NotifyIcon();
+            icon.Text = tooltip;
+            check(tooltip.Length == 126 && !char.IsHighSurrogate(tooltip[^1]) && icon.Text == tooltip,
+                "long external translation fits Windows tray limit without splitting a surrogate pair");
+            check(TrayContext.NewsTrayText(0) == "Fast Steam Tools", "empty news uses the normal tray tooltip");
+        }
+        finally
+        {
+            Localization.Reload(Path.Combine(AppContext.BaseDirectory, "locales"));
+            Localization.Language = previousLanguage;
+        }
         using var http = new HttpClient(new NewsHandler());
         using var news = new AppNewsService(Path.Combine(root, "news.json"), "windows", new Version(0, 1, 6), http);
         news.RefreshAsync().GetAwaiter().GetResult();

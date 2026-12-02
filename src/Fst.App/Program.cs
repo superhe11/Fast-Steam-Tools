@@ -354,7 +354,7 @@ internal sealed class TrayContext : ApplicationContext
             if (fresh > 0)
                 Notify(L.F("New FST messages: {0}. Open News and updates to read them.", fresh));
             var unread = items.Count(item => item.Unread);
-            tray.Text = unread > 0 ? L.F("FST: {0} unread messages", unread) : "Fast Steam Tools";
+            tray.Text = NewsTrayText(unread);
             newsForm?.RefreshNews();
             form?.RefreshStatus();
             connectionForm?.RefreshStatus();
@@ -415,6 +415,17 @@ internal sealed class TrayContext : ApplicationContext
             });
         if (showWindow)
             ShowSettings();
+    }
+    internal static string NewsTrayText(int unread)
+    {
+        var text = unread > 0 ? L.F("FST: {0} unread messages", unread) : "Fast Steam Tools";
+        const int maxLength = 127;
+        if (text.Length <= maxLength)
+            return text;
+        var length = maxLength;
+        if (char.IsHighSurrogate(text[length - 1]) && char.IsLowSurrogate(text[length]))
+            length--;
+        return text[..length];
     }
     private void ShowSettings()
     {
