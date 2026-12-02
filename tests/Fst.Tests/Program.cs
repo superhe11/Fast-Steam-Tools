@@ -8,6 +8,7 @@ var testRoot = Path.Combine(Path.GetTempPath(), "fst-tests-" + Guid.NewGuid().To
 Directory.CreateDirectory(testRoot);
 var passed = 0;
 void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
+await AppNewsTests.RunAsync(testRoot, Check);
 using (var englishStream = typeof(Localization).Assembly.GetManifestResourceStream("Fst.Core.Locales.en.json")!)
 using (var englishCatalog = JsonDocument.Parse(englishStream))
 {

@@ -10,11 +10,18 @@ internal sealed class SettingsForm : FstWindow
     private readonly Label ryuuTitle, ryuuDetail, steamTitle, steamDetail;
     private readonly FstButton connectButton, restartButton, steamAction;
     private string steamNote = "";
-    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect) : base("Fast Steam Tools", new Size(660, 532))
+    private readonly AppNewsService? news;
+    private readonly FstButton? newsButton;
+    private readonly Panel? mainNews, homeContent;
+    private readonly Action? openNews;
+    private string? mainNewsKey;
+    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null) : base("Fast Steam Tools", new Size(660, news is null ? 532 : 582))
     {
         this.settings = settings;
         this.injector = injector;
         this.session = session;
+        this.news = news;
+        this.openNews = openNews;
         var ryuu = UiTheme.Card(new Rectangle(20, 68, 620, 104));
         Controls.Add(ryuu);
         ryuuTitle = UiTheme.Label("Ryuu", new Rectangle(18, 16, 370, 31), 18, bold: true);
@@ -104,10 +111,34 @@ internal sealed class SettingsForm : FstWindow
         var uninstall = UiTheme.Button("Uninstall FST", new Rectangle(337, 474, 303, 36));
         uninstall.Click += (_, _) => new UninstallForm(settings, session).ShowDialog(this);
         Controls.Add(uninstall);
+        if (news is not null && openNews is not null)
+        {
+            newsButton = UiTheme.Button("News and updates", new Rectangle(20, 524, 620, 36));
+            newsButton.Click += (_, _) => openNews();
+            Controls.Add(newsButton);
+            homeContent = new Panel { Name = "HomeContent", AutoScroll = true };
+            foreach (var control in Controls.Cast<Control>().Where(control => control.Top >= 68).ToArray())
+            {
+                Controls.Remove(control);
+                control.Top -= 68;
+                homeContent.Controls.Add(control);
+            }
+            Controls.Add(homeContent);
+            mainNews = new Panel { Name = "MainNews", Location = new Point(20, 68), Width = 620, Visible = false };
+            Controls.Add(mainNews);
+        }
         RefreshStatus();
     }
     public void RefreshStatus()
     {
+        RefreshMainNews();
+        if (newsButton is not null && news is not null)
+        {
+            var unread = news.Items(L.Language).Count(item => item.Unread);
+            UiTheme.SetText(newsButton, unread > 0 ? L.F("News and updates ({0})", unread) : "News and updates");
+            newsButton.Primary = unread > 0;
+            newsButton.Invalidate();
+        }
         UiTheme.SetText(ryuuTitle, session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? "Ryuu connected" : session.Username) : "Connect Ryuu");
         UiTheme.SetText(ryuuDetail, session.Connected ? "" : "Sign in with Discord");
         ryuuTitle.Top = session.Connected ? (104 - ryuuTitle.Height) / 2 : 16;
@@ -124,6 +155,61 @@ internal sealed class SettingsForm : FstWindow
         restartButton.Height = showAction ? 36 : 38;
         UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : "");
         steamTitle.Top = steamDetail.Text.Length > 0 ? 16 : (104 - steamTitle.Height) / 2;
+    }
+
+    private void RefreshMainNews()
+    {
+        if (news is null || mainNews is null || homeContent is null)
+            return;
+        var items = news.HomeHighlights(L.Language);
+        var key = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Language = L.Language,
+            items
+        });
+        if (key == mainNewsKey)
+            return;
+        mainNewsKey = key;
+        mainNews.SuspendLayout();
+        while (mainNews.Controls.Count > 0)
+            mainNews.Controls[0].Dispose();
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            var accent = item.IsUpdate ? Color.FromArgb(158, 203, 255) : Color.FromArgb(255, 139, 139);
+            var card = UiTheme.Card(new Rectangle(0, index * 104, 620, 94));
+            card.Name = item.IsUpdate ? "UpdateBanner" : "CriticalBanner";
+            card.BackColor = item.IsUpdate ? Color.FromArgb(24, 37, 54) : Color.FromArgb(48, 25, 28);
+            var title = UiTheme.Label(item.Title, new Rectangle(12, 10, 434, 24), 12, bold: true);
+            title.ForeColor = accent;
+            title.AutoEllipsis = true;
+            var body = UiTheme.Label(item.IsUpdate ? "A new version is available. Open the release page to download it." : item.Body, new Rectangle(12, 39, 434, 42), 9);
+            body.AutoEllipsis = true;
+            card.Controls.Add(title);
+            card.Controls.Add(body);
+            card.Controls.Add(new Panel { BackColor = accent, Bounds = new Rectangle(0, 0, 4, 94) });
+            var action = UiTheme.Button(item.IsUpdate ? "Download" : "Details", new Rectangle(460, 28, 146, 38));
+            action.Click += (_, _) =>
+            {
+                if (!item.IsUpdate || item.Url is null)
+                {
+                    openNews?.Invoke();
+                    return;
+                }
+                try
+                {
+                    Process.Start(new ProcessStartInfo(item.Url) { UseShellExecute = true });
+                }
+                catch (Exception e) { MessageBox.Show(this, L.T(e.Message), "FST", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            };
+            card.Controls.Add(action);
+            mainNews.Controls.Add(card);
+        }
+        mainNews.Height = items.Count * 104 - (items.Count > 0 ? 10 : 0);
+        mainNews.Visible = items.Count > 0;
+        var top = items.Count > 0 ? mainNews.Bottom + 14 : 68;
+        homeContent.Bounds = new Rectangle(0, top, ClientSize.Width, ClientSize.Height - top);
+        mainNews.ResumeLayout();
     }
 }
 internal sealed class PathsForm : FstWindow

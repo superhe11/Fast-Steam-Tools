@@ -1,5 +1,7 @@
 # Releases
 
+Published versions are detected by the in-app news system. Service incidents and other messages can be sent independently of a release; see [News and application updates](ANNOUNCEMENTS.md).
+
 1. Update `Directory.Build.props`, `packaging/arch/PKGBUILD` and the package filenames in the installation guides.
 2. Add `.github/release-notes/vX.Y.Z.md` with the changes and installation instructions. Without this file, GitHub generates the notes.
 3. Commit and push to `main`, then tag that commit:
