@@ -28,6 +28,32 @@ internal static class SelfTests
         {
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", Path.Combine(sandbox, "config"));
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", Path.Combine(sandbox, "data"));
+            var localeDir = Path.Combine(sandbox, "locales");
+            Directory.CreateDirectory(localeDir);
+            File.WriteAllText(Path.Combine(localeDir, "zz.json"), """
+                {"code":"zz","name":"Collision test","steamLanguage":"english","messages":{"Choose file":"Same","Choose folder":"Same","Connect":"Same","Check connection":"Same"},"store":{}}
+                """);
+            L.Reload(localeDir);
+            L.Language = "zz";
+            var fileButton = DesktopApp.Button("Choose file", () => { });
+            var folderButton = DesktopApp.Button("Choose folder", () => { });
+            var dynamicButton = DesktopApp.Button("Connect", () => { });
+            Check(Equals(fileButton.Content, "Same") && Equals(folderButton.Content, "Same"), "external locale may use identical action labels");
+            LocalizedLabels.Set(dynamicButton, "Check connection");
+            L.Language = "en";
+            LocalizedLabels.Translate(fileButton);
+            LocalizedLabels.Translate(folderButton);
+            LocalizedLabels.Translate(dynamicButton);
+            Check(Equals(fileButton.Content, "Choose file") && Equals(folderButton.Content, "Choose folder") && Equals(dynamicButton.Content, "Check connection"), "Linux actions retain distinct keys after colliding translations");
+            L.Language = "zz";
+            LocalizedLabels.Translate(fileButton);
+            LocalizedLabels.Translate(folderButton);
+            L.Language = "en";
+            LocalizedLabels.Translate(fileButton);
+            LocalizedLabels.Translate(folderButton);
+            Check(Equals(fileButton.Content, "Choose file") && Equals(folderButton.Content, "Choose folder"), "Linux action keys survive repeated language switches");
+            L.Reload();
+            L.Language = "ru";
             Check(DesktopApp.PackageRemovalCommand("/usr/libexec/fast-steam-tools/") == "sudo dnf remove fast-steam-tools", "Fedora RPM removal uses DNF");
             Check(DesktopApp.PackageRemovalCommand("/opt/fst/") == "sudo pacman -R fast-steam-tools-bin", "Arch package removal uses pacman");
             Check(DesktopApp.PackageRemovalCommand(Path.Combine(Settings.DataRoot, "app")) == null, "per-user installs retain in-app removal");

@@ -160,10 +160,10 @@ public sealed partial class DesktopApp : Application
         using var stream = typeof(DesktopApp).Assembly.GetManifestResourceStream("fst.ico")!;
         return new WindowIcon(stream);
     }
-    private static TextBlock Text(string value, double size = 13, bool muted = false) => new() { Text = L.T(value), FontSize = size, Foreground = Brush.Parse(muted ? "#8f8f8a" : "#e6e6de"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-    private static Button Button(string value, Action click, bool primary = false)
+    private static TextBlock Text(string value, double size = 13, bool muted = false) => LocalizedLabels.Bind(new TextBlock { FontSize = size, Foreground = Brush.Parse(muted ? "#8f8f8a" : "#e6e6de"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, value);
+    internal static Button Button(string value, Action click, bool primary = false)
     {
-        var button = new Button { Content = L.T(value), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var button = LocalizedLabels.Bind(new Button { HorizontalAlignment = HorizontalAlignment.Stretch }, value);
         if (primary)
             button.Classes.Add("primary");
         button.Click += (_, _) => click();
@@ -216,12 +216,7 @@ public sealed partial class DesktopApp : Application
             Avalonia.Automation.AutomationProperties.SetName(preferences, L.T("Settings"));
             foreach (var control in grid.GetLogicalDescendants().OfType<Control>())
             {
-                if (control is Button b && b.Content is string label)
-                    b.Content = L.T(label);
-                else if (control is TextBlock text)
-                    text.Text = L.T(text.Text ?? "");
-                else if (control is CheckBox check && check.Content is string value)
-                    check.Content = L.T(value);
+                LocalizedLabels.Translate(control);
             }
         });
         translations[window] = translate;
@@ -244,9 +239,9 @@ public sealed partial class DesktopApp : Application
         first.MinHeight = 96;
         var second = Card(Row(steam, Button("Restart", () => RunUi(async () => { using var lease = jobs.BeginMaintenance(); await SteamControl.RestartAsync(settings); }))));
         second.MinHeight = 96;
-        var startup = new CheckBox { Content = L.T("Start at login"), IsChecked = Startup.Enabled };
+        var startup = LocalizedLabels.Bind(new CheckBox { IsChecked = Startup.Enabled }, "Start at login");
         startup.IsCheckedChanged += (_, _) => RunUi(() => { Startup.Set(startup.IsChecked == true); return Task.CompletedTask; });
-        var restart = new CheckBox { Content = L.T("Start Steam after adding a game"), IsChecked = settings.RestartAfterInstall };
+        var restart = LocalizedLabels.Bind(new CheckBox { IsChecked = settings.RestartAfterInstall }, "Start Steam after adding a game");
         ToolTip.SetTip(restart, L.T("Steam will be closed before adding a game."));
         restart.IsCheckedChanged += (_, _) => { settings.RestartAfterInstall = restart.IsChecked == true; settings.Save(); };
         var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"));
@@ -338,8 +333,8 @@ public sealed partial class DesktopApp : Application
             window.Show();
         }
         batchMessage!.Text = active.Job.Message;
-        batchCancel!.Content = L.T(active.Job.CancellationRequested ? "Cancelling…" : "Cancel batch");
-        batchCancel.IsEnabled = active.Job.CanCancel;
+        LocalizedLabels.Set(batchCancel!, active.Job.CancellationRequested ? "Cancelling…" : "Cancel batch");
+        batchCancel!.IsEnabled = active.Job.CanCancel;
     }
     private void ShowMain()
     {
@@ -591,7 +586,7 @@ public sealed partial class DesktopApp : Application
         {
             title.Text = session.Connected ? (session.Username.Length > 0 ? session.Username : L.T("Ryuu connected")) : L.T("Connect Ryuu");
             detail.Text = session.Connected ? "" : L.T("Sign in with Discord");
-            submit.Content = L.T(session.Connected ? "Check connection" : "Connect");
+            LocalizedLabels.Set(submit, session.Connected ? "Check connection" : "Connect");
             disconnect.IsEnabled = session.Connected;
         }
         async Task Login()
@@ -643,7 +638,7 @@ public sealed partial class DesktopApp : Application
     private void OpenPaths()
     {
         var window = Window(620);
-        var wrapper = new CheckBox { Content = L.T("Use installed Steam wrapper"), IsChecked = settings.UseSteamWrapper };
+        var wrapper = LocalizedLabels.Bind(new CheckBox { IsChecked = settings.UseSteamWrapper }, "Use installed Steam wrapper");
         var root = new TextBox { Text = settings.SteamRoot };
         var sls = new TextBox { Text = settings.SlsLibrary };
         var luma = new TextBox { Text = settings.LumaLibrary };
@@ -772,7 +767,7 @@ public sealed partial class DesktopApp : Application
     private void OpenUninstall()
     {
         var window = Window(310);
-        var lua = new CheckBox { Content = L.T("Also remove all added Lua scripts"), IsChecked = false };
+        var lua = LocalizedLabels.Bind(new CheckBox { IsChecked = false }, "Also remove all added Lua scripts");
         var error = Text("", 11, true);
         if (PackageRemovalCommand(AppContext.BaseDirectory) is { } command)
         {
