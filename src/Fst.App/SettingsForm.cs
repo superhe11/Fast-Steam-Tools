@@ -90,7 +90,7 @@ internal sealed class SettingsForm : FstWindow
         var autoRestart = new FstCheckBox { Text = "Restart Steam after adding a game", Checked = settings.RestartAfterInstall, Bounds = new Rectangle(18, 59, 580, 28) };
         options.Controls.Add(startup);
         options.Controls.Add(autoRestart);
-        startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch { steamDetail.Text = L.T("Could not change startup settings."); } };
+        startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch { UiTheme.SetText(steamDetail, "Could not change startup settings."); } };
         autoRestart.CheckedChanged += (_, _) => { settings.RestartAfterInstall = autoRestart.Checked; settings.Save(); };
         var paths = UiTheme.Button("Folders", new Rectangle(20, 424, 303, 36));
         paths.Click += (_, _) => new PathsForm(settings).ShowDialog(this);
@@ -108,21 +108,21 @@ internal sealed class SettingsForm : FstWindow
     }
     public void RefreshStatus()
     {
-        ryuuTitle.Text = session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? L.T("Ryuu connected") : session.Username) : L.T("Connect Ryuu");
-        ryuuDetail.Text = session.Connected ? "" : L.T("Sign in with Discord");
+        UiTheme.SetText(ryuuTitle, session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? "Ryuu connected" : session.Username) : "Connect Ryuu");
+        UiTheme.SetText(ryuuDetail, session.Connected ? "" : "Sign in with Discord");
         ryuuTitle.Top = session.Connected ? (104 - ryuuTitle.Height) / 2 : 16;
-        connectButton.Text = L.T(session.Connected ? "Connection" : "Connect");
-        steamTitle.Text = L.T(injector.Connected ? "Steam connected" : "Waiting for Steam");
+        UiTheme.SetText(connectButton, session.Connected ? "Connection" : "Connect");
+        UiTheme.SetText(steamTitle, injector.Connected ? "Steam connected" : "Waiting for Steam");
         var unsupported = JobService.UnsupportedSteamFiles.Length > 0;
         var blocked = !unsupported && SteamDowngrade.UpdatesBlockedByFst(settings.SteamRoot);
         // Control.Visible reads false until the window is shown, so the layout uses its own flag.
         var showAction = unsupported || blocked || SteamControl.DowngradeActive;
         steamAction.Visible = showAction;
         steamAction.Enabled = !SteamControl.DowngradeActive;
-        steamAction.Text = L.T(blocked ? "Allow updates" : "Roll back Steam");
+        UiTheme.SetText(steamAction, blocked ? "Allow updates" : "Roll back Steam");
         restartButton.Top = showAction ? 12 : 32;
         restartButton.Height = showAction ? 36 : 38;
-        steamDetail.Text = steamNote.Length > 0 ? steamNote : unsupported ? L.T("BetterSteamTools does not support this Steam build") : blocked ? L.T("Steam updates are disabled by FST") : "";
+        UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : "");
         steamTitle.Top = steamDetail.Text.Length > 0 ? 16 : (104 - steamTitle.Height) / 2;
     }
 }
@@ -144,7 +144,7 @@ internal sealed class PathsForm : FstWindow
         Controls.Add(error);
         var browse = UiTheme.Button("Choose folder", new Rectangle(468, 97, 169, 40));
         Controls.Add(browse);
-        browse.Click += (_, _) => { using var picker = new FolderBrowserDialog { Description = L.T("Select the folder containing steam.exe"), UseDescriptionForTitle = true, InitialDirectory = Directory.Exists(root.Text) ? root.Text : settings.SteamRoot }; if (picker.ShowDialog(this) != DialogResult.OK) return; if (!File.Exists(Path.Combine(picker.SelectedPath, "steam.exe"))) { error.Text = L.T("The selected folder has no steam.exe"); return; } root.Text = picker.SelectedPath; lua.Text = Path.Combine(root.Text, "config", "lua"); depot.Text = Path.Combine(root.Text, "config", "depotcache"); error.Text = ""; };
+        browse.Click += (_, _) => { using var picker = new FolderBrowserDialog { Description = L.T("Select the folder containing steam.exe"), UseDescriptionForTitle = true, InitialDirectory = Directory.Exists(root.Text) ? root.Text : settings.SteamRoot }; if (picker.ShowDialog(this) != DialogResult.OK) return; if (!File.Exists(Path.Combine(picker.SelectedPath, "steam.exe"))) { UiTheme.SetText(error, "The selected folder has no steam.exe"); return; } root.Text = picker.SelectedPath; lua.Text = Path.Combine(root.Text, "config", "lua"); depot.Text = Path.Combine(root.Text, "config", "depotcache"); error.Text = ""; };
         var save = UiTheme.Button("Save", new Rectangle(453, 350, 184, 38), true);
         Controls.Add(save);
         save.Click += (_, _) =>
@@ -166,8 +166,8 @@ internal sealed class PathsForm : FstWindow
                 SteamControl.EnsureDebugMarker(settings);
                 Close();
             }
-            catch (InvalidOperationException e) { error.Text = L.T(e.Message); }
-            catch { error.Text = L.T("Check the folder paths."); }
+            catch (InvalidOperationException e) { UiTheme.SetText(error, e.Message); }
+            catch { UiTheme.SetText(error, "Check the folder paths."); }
             finally { if (acquired) SteamControl.End(); }
         };
     }

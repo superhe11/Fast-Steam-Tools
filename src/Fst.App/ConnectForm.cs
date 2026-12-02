@@ -43,11 +43,11 @@ internal sealed class ConnectForm : FstWindow
     {
         await RunAsync(async () =>
         {
-            detail.Text = L.T("Looking for a saved connection…");
+            UiTheme.SetText(detail, "Looking for a saved connection…");
             if (await session.DiscoverAsync(searchLocal: false, ct: lifetime.Token))
                 return;
             Process.Start(new ProcessStartInfo("https://generator.ryuu.lol/login?next=/") { UseShellExecute = true });
-            detail.Text = L.T("Sign in with Discord in your browser");
+            UiTheme.SetText(detail, "Sign in with Discord in your browser");
             var until = DateTime.UtcNow.AddMinutes(3);
             while (DateTime.UtcNow < until)
             {
@@ -84,11 +84,11 @@ internal sealed class ConnectForm : FstWindow
         if (!force && lastStatus == session.Status)
             return;
         lastStatus = session.Status;
-        title.Text = session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? L.T("Ryuu connected") : session.Username) : L.T("Connect Ryuu");
+        UiTheme.SetText(title, session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? "Ryuu connected" : session.Username) : "Connect Ryuu");
         title.SetBounds(18, session.Connected ? 40 : 17, 524, 32);
         title.TextAlign = session.Connected ? ContentAlignment.MiddleCenter : ContentAlignment.TopLeft;
-        detail.Text = session.Connected ? "" : L.T("Sign in with Discord");
-        submit.Text = L.T(session.Connected ? "Check connection" : "Connect");
+        UiTheme.SetText(detail, session.Connected ? "" : "Sign in with Discord");
+        UiTheme.SetText(submit, session.Connected ? "Check connection" : "Connect");
         disconnect.Enabled = session.Connected;
     }
 }

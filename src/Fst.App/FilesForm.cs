@@ -39,7 +39,7 @@ internal sealed class FilesForm : FstWindow
             foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(i => (i.Attributes & FileAttributes.ReparsePoint) == 0).OrderBy(i => i is not DirectoryInfo).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
                 entries.Items.Add(new FileEntry(item.FullName, item is DirectoryInfo));
         }
-        catch { location.Text = L.T("Could not read files."); }
+        catch { UiTheme.SetText(location, "Could not read files."); }
     }
     private void OpenSelected()
     {
@@ -53,7 +53,7 @@ internal sealed class FilesForm : FstWindow
         }
         if (!new[] { ".json", ".jsonl", ".txt", ".log", ".lua", ".toml", ".vdf" }.Contains(Path.GetExtension(item.Path), StringComparer.OrdinalIgnoreCase))
         {
-            location.Text = L.T("Select a text file or folder.");
+            UiTheme.SetText(location, "Select a text file or folder.");
             return;
         }
         try
@@ -65,6 +65,6 @@ internal sealed class FilesForm : FstWindow
             viewer.Controls.Add(new RichTextBox { Text = new string(buffer, 0, read), ReadOnly = true, DetectUrls = false, BorderStyle = BorderStyle.None, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10), Bounds = new Rectangle(20, 68, 780, 512), WordWrap = false });
             viewer.ShowDialog(this);
         }
-        catch { location.Text = L.T("Could not read files."); }
+        catch { UiTheme.SetText(location, "Could not read files."); }
     }
 }

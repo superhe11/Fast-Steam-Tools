@@ -303,10 +303,10 @@ internal sealed class TrayContext : ApplicationContext
         dispatcher.CreateControl();
         session = new RyuuSession();
         var menu = new ContextMenuStrip { BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10), ShowImageMargin = false, Renderer = new FstMenuRenderer() };
-        menu.Items.Add(L.T("Open FST"), null, (_, _) => ShowSettings());
-        menu.Items.Add(L.T("Connect Ryuu"), null, (_, _) => ShowConnection());
-        menu.Items.Add(L.T("Open logs"), null, (_, _) => Shell.OpenLogs());
-        menu.Items.Add(L.T("Restart Steam"), null, async (_, _) =>
+        menu.Items.Add("Open FST", null, (_, _) => ShowSettings());
+        menu.Items.Add("Connect Ryuu", null, (_, _) => ShowConnection());
+        menu.Items.Add("Open logs", null, (_, _) => Shell.OpenLogs());
+        menu.Items.Add("Restart Steam", null, async (_, _) =>
         {
             var acquired = false;
             try
@@ -329,12 +329,15 @@ internal sealed class TrayContext : ApplicationContext
                 batchForm = new BatchStatusForm(jobs.CancelBatch);
             batchForm.ShowResult(text);
         }));
-        menu.Items.Add(L.T("Exit"), null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
+        menu.Items.Add("Exit", null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
+        foreach (ToolStripItem item in menu.Items)
+            item.Tag = item.Text;
+        TranslateMenu();
         L.Changed += TranslateMenu;
         void TranslateMenu()
         {
             foreach (ToolStripItem item in menu.Items)
-                item.Text = L.T(item.Text ?? "");
+                item.Text = L.T((string?)item.Tag ?? "");
         }
         injector = new CdpInjector(jobs);
         _ = Task.Run(async () => { try { await injector.RunAsync(cancellation.Token); } catch (OperationCanceledException) { } catch (Exception e) { JobService.Log("Store UI injection failed: {0}", e.Message); } });

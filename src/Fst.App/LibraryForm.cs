@@ -46,7 +46,7 @@ internal sealed class LibraryForm : FstWindow
         {
             if (JobService.InstallationActive)
             {
-                status.Text = L.T("Wait for the installation to finish.");
+                UiTheme.SetText(status, "Wait for the installation to finish.");
                 return;
             }
             var selected = list.SelectedItems.Cast<LuaEntry>().ToArray();

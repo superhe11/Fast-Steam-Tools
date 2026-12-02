@@ -26,6 +26,34 @@ using (var batchArgs = System.Text.Json.JsonDocument.Parse("{\"appids\":[\"440\"
     Check(localized.GetProperty("language").GetString() == "be" && localized.GetProperty("translations").GetProperty("Connect Ryuu").GetString() == "Падключыць Ryuu", "Windows bridge exports the selected locale to the store");
     Localization.Language = "ru";
 }
+var localeDirectory = Path.Combine(root, "locales-test");
+Directory.CreateDirectory(localeDirectory);
+File.WriteAllText(Path.Combine(localeDirectory, "zz.json"), """
+    {"code":"zz","name":"Collision test","steamLanguage":"english","messages":{"Folders":"Same","Logs":"Same","Connect":"Same","Connection":"Same"},"store":{}}
+    """);
+Localization.Reload(localeDirectory);
+Localization.Language = "zz";
+using (var first = UiTheme.Button("Folders", new Rectangle(0, 0, 100, 30)))
+using (var second = UiTheme.Button("Logs", new Rectangle(0, 0, 100, 30)))
+using (var dynamicButton = UiTheme.Button("Connect", new Rectangle(0, 0, 100, 30)))
+{
+    Check(first.Text == "Same" && second.Text == "Same", "external locale can have duplicate labels");
+    UiTheme.SetText(dynamicButton, "Connection");
+    Localization.Language = "en";
+    UiTheme.Translate(first);
+    UiTheme.Translate(second);
+    UiTheme.Translate(dynamicButton);
+    Check(first.Text == "Folders" && second.Text == "Logs" && dynamicButton.Text == "Connection", "Windows controls retain distinct source keys after a collision and dynamic update");
+    Localization.Language = "zz";
+    UiTheme.Translate(first);
+    UiTheme.Translate(second);
+    Localization.Language = "en";
+    UiTheme.Translate(first);
+    UiTheme.Translate(second);
+    Check(first.Text == "Folders" && second.Text == "Logs", "repeated language switches retain original control keys");
+}
+Localization.Reload();
+Localization.Language = "ru";
 var authenticated = new RyuuSession(loadSaved: false);
 typeof(RyuuSession).GetField("key", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(authenticated, "test-key");
 var lockedJobs = new JobService(settings, authenticated, _ => { }, () => { });

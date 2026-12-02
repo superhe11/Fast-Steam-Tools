@@ -21,7 +21,7 @@ internal sealed class UninstallForm : FstWindow
         {
             if (JobService.InstallationActive)
             {
-                status.Text = L.T("Wait for the installation to finish.");
+                UiTheme.SetText(status, "Wait for the installation to finish.");
                 return;
             }
             remove.Enabled = false;
@@ -55,7 +55,7 @@ internal sealed class UninstallForm : FstWindow
                 _ = Process.Start(start) ?? throw new IOException();
                 Application.Exit();
             }
-            catch { status.Text = L.T("Uninstall failed. Check file permissions."); remove.Enabled = true; cancel.Enabled = true; }
+            catch { UiTheme.SetText(status, "Uninstall failed. Check file permissions."); remove.Enabled = true; cancel.Enabled = true; }
         };
     }
 }
