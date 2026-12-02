@@ -297,14 +297,20 @@ internal sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
     private readonly Control dispatcher = new();
     private readonly TrayMenu trayMenu;
+    private readonly AppNewsService news;
+    private NewsForm? newsForm;
+    private readonly HashSet<string> notifiedNews = new(StringComparer.Ordinal);
     public TrayContext(Settings settings, string? ryuuConfig, bool showWindow = false)
     {
         this.settings = settings;
         dispatcher.CreateControl();
+        news = new AppNewsService(Path.Combine(Settings.DataRoot, "news.json"), "windows", typeof(Program).Assembly.GetName().Version!);
+        _ = news.RunAsync(cancellation.Token);
         session = new RyuuSession();
         var menu = new ContextMenuStrip { BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10), ShowImageMargin = false, Renderer = new FstMenuRenderer() };
         menu.Items.Add("Open FST", null, (_, _) => ShowSettings());
         menu.Items.Add("Connect Ryuu", null, (_, _) => ShowConnection());
+        menu.Items.Add("News and updates", null, (_, _) => ShowNews());
         menu.Items.Add("Open logs", null, (_, _) => Shell.OpenLogs());
         menu.Items.Add("Restart Steam", null, async (_, _) =>
         {
@@ -343,6 +349,13 @@ internal sealed class TrayContext : ApplicationContext
         _ = Task.Run(async () => { try { await injector.RunAsync(cancellation.Token); } catch (OperationCanceledException) { } catch (Exception e) { JobService.Log("Store UI injection failed: {0}", e.Message); } });
         timer.Tick += (_, _) =>
         {
+            var items = news.Items(L.Language);
+            var fresh = items.Count(item => item.Unread && notifiedNews.Add(item.Id));
+            if (fresh > 0)
+                Notify(L.F("New FST messages: {0}. Open News and updates to read them.", fresh));
+            var unread = items.Count(item => item.Unread);
+            tray.Text = unread > 0 ? L.F("FST: {0} unread messages", unread) : "Fast Steam Tools";
+            newsForm?.RefreshNews();
             form?.RefreshStatus();
             connectionForm?.RefreshStatus();
             var active = jobs.ActiveBatch;
@@ -406,7 +419,7 @@ internal sealed class TrayContext : ApplicationContext
     private void ShowSettings()
     {
         if (form is null || form.IsDisposed)
-            form = new SettingsForm(settings, injector, session, ShowConnection);
+            form = new SettingsForm(settings, injector, session, ShowConnection, news, ShowNews);
         form.Show();
         form.Activate();
         if (batchForm is { IsDisposed: false })
@@ -421,6 +434,13 @@ internal sealed class TrayContext : ApplicationContext
             connectionForm = new ConnectForm(session);
         connectionForm.Show();
         connectionForm.Activate();
+    }
+    private void ShowNews()
+    {
+        if (newsForm is null || newsForm.IsDisposed)
+            newsForm = new NewsForm(news, cancellation.Token);
+        newsForm.Show();
+        newsForm.Activate();
     }
     private void Notify(string text)
     {
@@ -453,6 +473,7 @@ internal sealed class TrayContext : ApplicationContext
         trayMenu.Dispose();
         form?.Dispose();
         connectionForm?.Dispose();
+        newsForm?.Dispose();
         dispatcher.Dispose();
         base.ExitThreadCore();
     }

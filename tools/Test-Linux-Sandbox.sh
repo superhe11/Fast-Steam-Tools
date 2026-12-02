@@ -62,6 +62,16 @@ rm "$run_dir/create.log"
 "$box" exec timeout 45 release/fst-linux-x64/app/fst --preview 2>&1 | tee "$results/gui.log"
 podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-main.png" "$results/fst-linux.png"
 test -s "$results/fst-linux.png"
+"$box" exec timeout 45 python3 tools/Test-Linux-Window-Drag.py release/fst-linux-x64/app/fst 2>&1 | tee "$results/window-drag.log"
+"$box" exec timeout 45 release/fst-linux-x64/app/fst --preview-news 2>&1 | tee "$results/news-ui.log"
+for language in ru en be; do
+  podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-home-news-$language.png" "$results/fst-home-news-$language.png"
+  test -s "$results/fst-home-news-$language.png"
+  podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-news-$language.png" "$results/fst-news-$language.png"
+  test -s "$results/fst-news-$language.png"
+  podman cp "$FST_SANDBOX_NAME:/home/dev/.local/share/fst/linux-news-$language-bottom.png" "$results/fst-news-$language-bottom.png"
+  test -s "$results/fst-news-$language-bottom.png"
+done
 "$box" exec timeout 45 release/fst-linux-x64/app/fst --preview-settings 2>&1 | tee "$results/settings-ui.log"
 for language in ru en be; do
   for page in main settings; do

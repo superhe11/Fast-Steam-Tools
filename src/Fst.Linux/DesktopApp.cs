@@ -42,7 +42,7 @@ public sealed partial class DesktopApp : Application
             return;
         lifetime = desktop;
         lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-batch" or "--preview-settings") == true;
+        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-batch" or "--preview-settings" or "--preview-news" or "--preview-window-drag") == true;
         settings = Settings.Load();
         L.Reload(Path.Combine(AppContext.BaseDirectory, "locales"), Path.Combine(Settings.DataRoot, "locales"));
         L.Language = desktop.Args?.Contains("--preview-en") == true ? "en" : settings.Language;
@@ -56,8 +56,10 @@ public sealed partial class DesktopApp : Application
         session = new RyuuSession(loadSaved: false);
         jobs = new(settings, session, Notify, () => Dispatcher.UIThread.Post(OpenConnection));
         injector = new(jobs);
+        news = new AppNewsService(Path.Combine(Settings.DataRoot, "news.json"), "linux", typeof(DesktopApp).Assembly.GetName().Version!);
         if (!preview)
         {
+            _ = news.RunAsync(stopping.Token);
             _ = Task.Run(async () =>
             {
                 try
@@ -79,11 +81,12 @@ public sealed partial class DesktopApp : Application
         tray.Clicked += (_, _) => ShowMain();
         TrayIcon.SetIcons(this, new TrayIcons { tray });
         UpdateTray();
-        L.Changed += () => Dispatcher.UIThread.Post(() => { settings.Language = L.Language; settings.Save(); JobService.RefreshLogLanguage(); RebuildMain(); UpdateTray(); });
+        L.Changed += () => Dispatcher.UIThread.Post(() => { settings.Language = L.Language; settings.Save(); JobService.RefreshLogLanguage(); RebuildMain(); UpdateTray(); RenderNews(); });
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         timer.Tick += (_, _) =>
         {
             UpdateMain();
+            UpdateNews();
             var activate = Path.Combine(Settings.DataRoot, "activate");
             if (File.Exists(activate))
             {
@@ -127,6 +130,17 @@ public sealed partial class DesktopApp : Application
         if (preview)
             DispatcherTimer.RunOnce(() =>
         {
+            if (desktop.Args?.Contains("--preview-window-drag") == true)
+            {
+                main.Show();
+                Console.WriteLine("WINDOW_DRAG_XID=" + main.TryGetPlatformHandle()!.Handle.ToInt64());
+                return;
+            }
+            if (desktop.Args?.Contains("--preview-news") == true)
+            {
+                PreviewNews();
+                return;
+            }
             if (desktop.Args?.Contains("--preview-settings") == true)
             {
                 PreviewSettings();
@@ -201,7 +215,7 @@ public sealed partial class DesktopApp : Application
         ToolTip.SetTip(preferences, L.T("Settings"));
         Avalonia.Automation.AutomationProperties.SetName(preferences, L.T("Settings"));
         var header = Row(heading, Row(preferences, Button("×", window.Close), "38,28"), "*,80");
-        heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(window).Properties.IsLeftButtonPressed) window.BeginMoveDrag(e); };
+        header.Background = Brushes.Transparent;
         var grid = new Grid { RowDefinitions = new RowDefinitions("42,*"), Margin = new Thickness(20), RowSpacing = 14 };
         grid.Children.Add(header);
         Grid.SetRow(body, 1);
@@ -221,11 +235,20 @@ public sealed partial class DesktopApp : Application
         });
         translations[window] = translate;
         L.Changed += translate;
-        return new Border { BorderBrush = Brush.Parse("#3e3e3b"), BorderThickness = new Thickness(1), Child = grid };
+        var frame = new Border { Background = Brushes.Transparent, BorderBrush = Brush.Parse("#3e3e3b"), BorderThickness = new Thickness(1), Child = grid };
+        frame.PointerPressed += (_, e) =>
+        {
+            if (e.GetPosition(frame).Y >= 64 || !e.GetCurrentPoint(window).Properties.IsLeftButtonPressed
+                || e.Source is Visual source && source.GetSelfAndVisualAncestors().OfType<Button>().Any())
+                return;
+            window.BeginMoveDrag(e);
+            e.Handled = true;
+        };
+        return frame;
     }
     private Window CreateMain()
     {
-        var window = Window(584);
+        var window = Window(634);
         window.Closing += (_, e) => { if (!exiting) { e.Cancel = true; window.Hide(); } };
         SetMainContent(window);
         return window;
@@ -244,9 +267,18 @@ public sealed partial class DesktopApp : Application
         var restart = LocalizedLabels.Bind(new CheckBox { IsChecked = settings.RestartAfterInstall }, "Start Steam after adding a game");
         ToolTip.SetTip(restart, L.T("Steam will be closed before adding a game."));
         restart.IsCheckedChanged += (_, _) => { settings.RestartAfterInstall = restart.IsChecked == true; settings.Save(); };
-        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"));
-        window.Content = Frame(window, content);
+        newsButton = Button("News and updates", OpenNews);
+        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"), newsButton);
+        mainNews = new StackPanel { Name = "MainNews", Spacing = 10, IsVisible = false };
+        mainNewsKey = null;
+        var home = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 0 };
+        home.Children.Add(mainNews);
+        var homeScroll = new ScrollViewer { Name = "HomeContent", Content = content, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Grid.SetRow(homeScroll, 1);
+        home.Children.Add(homeScroll);
+        window.Content = Frame(window, home);
         UpdateMain();
+        UpdateNewsBadge();
     }
     private void RebuildMain()
     {
@@ -354,6 +386,7 @@ public sealed partial class DesktopApp : Application
         }
         Add("Open FST", ShowMain);
         Add("Connect Ryuu", OpenConnection);
+        Add("News and updates", OpenNews);
         Add("Open logs", OpenLogs);
         menu.Add(new NativeMenuItemSeparator());
         Add("Exit", () => { if (jobs.IsBusy) { Notify(L.T("Wait for the installation to finish.")); return; } exiting = true; lifetime.Shutdown(); });

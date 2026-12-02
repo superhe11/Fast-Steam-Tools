@@ -143,7 +143,8 @@ internal class FstWindow : Form
         close.Click += (_, _) => Close();
         Controls.Add(close);
         heading.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) Drag(); };
-        MouseDown += (_, e) => { if (e.Button == MouseButtons.Left && e.Y < 49) Drag(); };
+        mark.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) Drag(); };
+        MouseDown += (_, e) => { if (e.Button == MouseButtons.Left && e.Y < 64) Drag(); };
     }
     protected override void OnShown(EventArgs e)
     {
