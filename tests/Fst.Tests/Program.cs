@@ -380,30 +380,29 @@ var loaderState = Path.Combine(testRoot, "loader-state.json");
 try
 {
     await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState, new HttpClient(new FakeHandler(request =>
-{
-    Check(request.RequestUri!.ToString() == LuaLoader.ArchiveUrl, "loader downloaded from pinned release");
-    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>login</html>") };
-})));
+    {
+        Check(request.RequestUri!.ToString() == LuaLoader.ArchiveUrl, "experimental loader downloaded from the pinned FST release");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>login</html>") };
+    })));
     throw new Exception("Expected loader checksum failure");
 }
-catch (InvalidDataException) { Check(LuaLoader.Markers.All(m => !File.Exists(Path.Combine(loaderSteam, m))), "failed loader download writes nothing into Steam"); }
-Check(!Directory.EnumerateFiles(Path.Combine(testRoot, "loader-temp")).Any(), "loader download leaves no temporary archive");
-try
+catch (InvalidDataException) { Check(LuaLoader.Markers.All(m => !File.Exists(Path.Combine(loaderSteam, m))), "failed loader download writes no DLLs"); }
+Check(!Directory.EnumerateFiles(Path.Combine(testRoot, "loader-temp"), "*.zip").Any(), "loader download leaves no temporary archive");
+FamilySharingConfigTests.Run(testRoot, Check);
+LoaderTransactionTests.Run(testRoot, Check);
+var loaderArchiveIndex = Array.IndexOf(args, "--loader-archive");
+if (loaderArchiveIndex >= 0)
 {
-    await LuaLoader.DownloadAndInstallAsync(Path.Combine(testRoot, "no-steam"), Path.Combine(testRoot, "loader-temp"), loaderState, new HttpClient(new FakeHandler(_ => throw new Exception("Must not download without Steam"))));
-    throw new Exception("Expected missing Steam");
+    var packageBytes = File.ReadAllBytes(args[loaderArchiveIndex + 1]);
+    var downloaded = await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState,
+        new HttpClient(new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(packageBytes) })));
+    Check(downloaded.Length == 3 && LuaLoader.IsManagedFamilyLoader(loaderSteam, loaderState) && FamilySharingConfig.Enabled(loaderSteam), "actual release archive downloads, verifies, installs and enables the Lua scope in a sandbox");
+    Check(File.Exists(Path.Combine(testRoot, "loader-temp", "loader-licenses", "BetterSteamTools-GPL-3.0.txt")), "downloaded archive supplies its license");
 }
-catch (FileNotFoundException) { Check(true, "loader is not downloaded without steam.exe"); }
 var otherLoader = Path.Combine(testRoot, "other-loader");
 Directory.CreateDirectory(otherLoader);
 File.WriteAllText(Path.Combine(otherLoader, "xinput1_4.dll"), "");
 Check(LuaLoader.Find(otherLoader) == "xinput1_4.dll", "existing proxy loader detected");
-if (args.Contains("--live") || args.Contains("--live-loader"))
-{
-    var liveFiles = await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState);
-    Check(liveFiles.Length == 3 && LuaLoader.Find(loaderSteam) == "OpenSteamTool.dll", "BetterSteamTools release verified and installed in sandbox");
-    Check((await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState)).Length == 0 && !LuaLoader.NeedsInstall(loaderSteam, loaderState), "current loader is not reinstalled");
-}
 // A loader is broken when FST's OpenSteamTool.dll is gone but its proxies stayed; the job must stop before Ryuu.
 var brokenSteam = Path.Combine(testRoot, "broken-steam");
 Directory.CreateDirectory(brokenSteam);

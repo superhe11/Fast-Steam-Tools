@@ -239,7 +239,10 @@
     "Installed version: {0}. Open the release page for downloads and installation instructions.": "Installed version: {0}. Open the release page for downloads and installation instructions.",
     "Critical announcements ({0})": "Critical announcements ({0})",
     "A new version is available. Open the release page to download it.": "A new version is available. Open the release page to download it.",
-    "Download": "Download"
+    "Download": "Download",
+    "Experimental family compatibility": "Experimental family compatibility",
+    "Restart Steam after changing family compatibility.": "Restart Steam after changing family compatibility.",
+    "The FST family-compatible loader is not installed.": "The FST family-compatible loader is not installed."
   },
   "store": {
     "Connect Ryuu": "Connect Ryuu",

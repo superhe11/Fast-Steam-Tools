@@ -1,5 +1,7 @@
 # Fast Steam Tools
 
+Windows includes an experimental compatibility mode for Lua-added games that overlap with the Steam family library. You can disable it in FST settings; restart Steam after changing the setting.
+
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 
 FST is a utility for adding games to Steam using Lua manifests.
