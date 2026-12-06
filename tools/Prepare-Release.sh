@@ -12,20 +12,17 @@ rpm="fast-steam-tools-$version-1.x86_64.rpm"
 test -s "$assets/$rpm"
 test -s "$assets/PKGBUILD"
 test -s "$assets/SHA256SUMS-linux.txt"
-test -s "$assets/BetterSteamTools-source.tar.gz"
-test -s "$assets/BetterSteamTools-LICENSE.txt"
 grep -Fx "pkgver=$version" "$assets/PKGBUILD"
 (cd "$assets"; sha256sum --check SHA256SUMS-linux.txt)
-if [[ "$(find "$assets" -mindepth 1 -maxdepth 1 -type f | wc -l)" != 8 ]]; then
+if [[ "$(find "$assets" -mindepth 1 -maxdepth 1 -type f | wc -l)" != 6 ]]; then
   echo 'Unexpected release artifacts.' >&2; exit 1
 fi
 {
-  cat "$assets/BetterSteamTools-LICENSE.txt"
   for license in packaging/linux/LICENSES/*.txt; do
     printf '\n===== %s =====\n\n' "${license##*/}"
     cat "$license"
   done
 } > "$assets/THIRD-PARTY-NOTICES.txt"
-(cd "$assets"; sha256sum FST-Setup.exe PKGBUILD SHA256SUMS-linux.txt THIRD-PARTY-NOTICES.txt BetterSteamTools-source.tar.gz BetterSteamTools-LICENSE.txt "$rpm" \
+(cd "$assets"; sha256sum FST-Setup.exe PKGBUILD SHA256SUMS-linux.txt THIRD-PARTY-NOTICES.txt "$rpm" \
   "fst-$version-linux-x86_64.tar.gz" "fast-steam-tools-bin-$version-1-x86_64.pkg.tar.zst" > SHA256SUMS.txt
   sha256sum --check SHA256SUMS.txt)

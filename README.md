@@ -1,8 +1,6 @@
 # Fast Steam Tools
 
-Windows builds bundle the experimental family-compatible Lua loader. Building
-the Windows installer also requires CMake and the Visual Studio C++ x64 toolchain.
-See [build details and limitations](docs/WINDOWS-FAMILY-LOADER.md).
+Windows includes an experimental compatibility mode for Lua-added games that overlap with the Steam family library. You can disable it in FST settings; restart Steam after changing the setting.
 
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 

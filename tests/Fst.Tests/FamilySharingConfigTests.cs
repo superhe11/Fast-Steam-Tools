@@ -23,6 +23,18 @@ static class FamilySharingConfigTests
         check(File.ReadAllText(path).Contains("all_lua_apps = false") && File.ReadAllText(path).Contains("appids = [12345]"), "existing manual scope is not silently expanded");
         FamilySharingConfig.SetEnabled(steam, backups, true);
         check(File.ReadAllText(path).Contains("experimental_presence_filter = true # user choice") && File.ReadAllText(path).EndsWith("[other]\nvalue = 7\n"), "toggle preserves inline comments and following sections");
+        const string multiline = "note = \"\"\"\n[family_sharing]\nexperimental_presence_filter = false\n\"\"\"\n[lua]\npaths = []\n";
+        File.WriteAllText(path, multiline);
+        FamilySharingConfig.EnsureDefaults(steam, backups);
+        check(File.ReadAllText(path).StartsWith(multiline) && FamilySharingConfig.Enabled(steam), "table-like text inside a multiline string is preserved and does not intercept settings");
+        const string quoted = "[\"family_sharing\"] # quoted header\n\"experimental_presence_filter\" = false # keep\nappids = []\n";
+        File.WriteAllText(path, quoted);
+        FamilySharingConfig.SetEnabled(steam, backups, true);
+        check(FamilySharingConfig.Enabled(steam) && File.ReadAllText(path).Contains("\"experimental_presence_filter\" = true # keep"), "quoted TOML table and key are edited through syntax spans");
+        const string nestedText = "[family_sharing]\nnote = \"\"\"\n[other]\n\"\"\"\nexperimental_presence_filter = true\n";
+        File.WriteAllText(path, nestedText);
+        FamilySharingConfig.SetEnabled(steam, backups, false);
+        check(!FamilySharingConfig.Enabled(steam) && File.ReadAllText(path).Contains("note = \"\"\"\n[other]\n\"\"\""), "multiline content cannot truncate the actual family table during toggling");
         File.WriteAllText(path, "[family_sharing\n");
         try
         {

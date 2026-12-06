@@ -1,9 +1,0 @@
-{
-  "repository": "https://github.com/Zadiego/BetterSteamTools-FM-unlock",
-  "upstreamPullRequest": "https://github.com/madoiscool/BetterSteamTools/pull/11",
-  "commit": "5feba0ffb733a6d993da8ccadc3df191c2a6a485",
-  "version": "fst-family-5feba0f.1",
-  "sourceArchiveName": "BetterSteamTools-source.tar.gz",
-  "releasePage": "https://github.com/superhe11/Fast-Steam-Tools/releases",
-  "localChanges": ["Pin Detours to the locally tested commit", "Verify the Lua source download SHA-256 and TLS"]
-}

@@ -377,41 +377,28 @@ try
 catch (IOException) { Check(true, "Steam update during download cannot report ready"); }
 Check(!Directory.GetFiles(Path.Combine(freshTracker, "opensteamtool"), "*.fst-*", SearchOption.AllDirectories).Any(), "signature installation leaves no partial files");
 var loaderState = Path.Combine(testRoot, "loader-state.json");
-var bundledFiles = await LuaLoader.InstallBundledAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState);
-Check(bundledFiles.Length == 3 && LuaLoader.IsManagedFamilyLoader(loaderSteam, loaderState), "bundled Release loader installs offline and records its identity");
-Check(BundledLoader.Manifest.Configuration == "Release" && !BundledLoader.Manifest.UpdaterEnabled, "shipped loader uses Release configuration without self-update");
-Check(FamilySharingConfig.Enabled(loaderSteam), "bundled install enables the automatic family experiment");
-Check(File.Exists(Path.Combine(testRoot, "loader-temp", "loader-licenses", "BetterSteamTools-GPL-3.0.txt")), "loader installation includes its license");
-Check(!Directory.EnumerateFiles(Path.Combine(testRoot, "loader-temp"), "*.zip").Any(), "bundled installation leaves no temporary archive");
-FamilySharingConfig.SetEnabled(loaderSteam, Path.Combine(testRoot, "family-off-backups"), false);
-Check((await LuaLoader.InstallBundledAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState)).Length == 0 && !FamilySharingConfig.Enabled(loaderSteam), "repeated bundled installation preserves disabled mode and unchanged DLLs");
 try
 {
-    await LuaLoader.InstallBundledAsync(Path.Combine(testRoot, "no-steam"), Path.Combine(testRoot, "loader-temp"), loaderState);
-    throw new Exception("Expected missing Steam");
+    await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState, new HttpClient(new FakeHandler(request =>
+    {
+        Check(request.RequestUri!.ToString() == LuaLoader.ArchiveUrl, "experimental loader downloaded from the pinned FST release");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>login</html>") };
+    })));
+    throw new Exception("Expected loader checksum failure");
 }
-catch (FileNotFoundException) { Check(true, "bundle is not installed without steam.exe"); }
+catch (InvalidDataException) { Check(LuaLoader.Markers.All(m => !File.Exists(Path.Combine(loaderSteam, m))), "failed loader download writes no DLLs"); }
+Check(!Directory.EnumerateFiles(Path.Combine(testRoot, "loader-temp"), "*.zip").Any(), "loader download leaves no temporary archive");
 FamilySharingConfigTests.Run(testRoot, Check);
-var upgradeBundleSteam = Path.Combine(testRoot, "upgrade-bundle");
-Directory.CreateDirectory(upgradeBundleSteam);
-File.WriteAllText(Path.Combine(upgradeBundleSteam, "steam.exe"), "");
-var upgradeBundleState = Path.Combine(testRoot, "upgrade-bundle-state.json");
-LuaLoader.Install(v1, upgradeBundleSteam, upgradeBundleState, Sha(v1), "1.0.4");
-var upgradeBundleData = Path.Combine(testRoot, "upgrade-bundle-data");
-await LuaLoader.InstallBundledAsync(upgradeBundleSteam, upgradeBundleData, upgradeBundleState);
-var originalLoaderBackup = Directory.GetDirectories(Path.Combine(upgradeBundleData, "backups"), "loader-*").Single();
-Check(File.ReadAllBytes(Path.Combine(originalLoaderBackup, "OpenSteamTool.dll")).SequenceEqual(Text("MZ" + new string('a', 100))) && File.Exists(Path.Combine(originalLoaderBackup, "loader-state.json")), "upgrade preserves original DLLs and loader state in a persistent backup");
-Check(LuaLoader.IsManagedFamilyLoader(upgradeBundleSteam, upgradeBundleState), "previous FST loader upgrades to the family-compatible bundle");
-var invalidBundleSteam = Path.Combine(testRoot, "invalid-bundle-config");
-Directory.CreateDirectory(invalidBundleSteam);
-File.WriteAllText(Path.Combine(invalidBundleSteam, "steam.exe"), "");
-File.WriteAllText(Path.Combine(invalidBundleSteam, "opensteamtool.toml"), "[family_sharing\n");
-Reject(() => LuaLoader.InstallBundledAsync(invalidBundleSteam, Path.Combine(testRoot, "invalid-bundle-data"), Path.Combine(testRoot, "invalid-bundle-state.json")).GetAwaiter().GetResult(), "invalid config blocks bundled installation before writing DLLs");
-Check(LuaLoader.Files.All(name => !File.Exists(Path.Combine(invalidBundleSteam, name))), "config preflight failure leaves Steam DLLs untouched");
-var foreignBundleConfig = "[lua]\npaths = [\"custom\"]\n";
-File.WriteAllText(Path.Combine(foreignSteam, "opensteamtool.toml"), foreignBundleConfig);
-await LuaLoader.InstallBundledAsync(foreignSteam, Path.Combine(testRoot, "foreign-bundle-data"), Path.Combine(testRoot, "foreign-state.json"));
-Check(File.ReadAllText(Path.Combine(foreignSteam, "xinput1_4.dll")) == "MZ other loader" && File.ReadAllText(Path.Combine(foreignSteam, "opensteamtool.toml")) == foreignBundleConfig, "foreign loader and its config are retained without enabling the experiment");
+LoaderTransactionTests.Run(testRoot, Check);
+var loaderArchiveIndex = Array.IndexOf(args, "--loader-archive");
+if (loaderArchiveIndex >= 0)
+{
+    var packageBytes = File.ReadAllBytes(args[loaderArchiveIndex + 1]);
+    var downloaded = await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState,
+        new HttpClient(new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(packageBytes) })));
+    Check(downloaded.Length == 3 && LuaLoader.IsManagedFamilyLoader(loaderSteam, loaderState) && FamilySharingConfig.Enabled(loaderSteam), "actual release archive downloads, verifies, installs and enables the Lua scope in a sandbox");
+    Check(File.Exists(Path.Combine(testRoot, "loader-temp", "loader-licenses", "BetterSteamTools-GPL-3.0.txt")), "downloaded archive supplies its license");
+}
 var otherLoader = Path.Combine(testRoot, "other-loader");
 Directory.CreateDirectory(otherLoader);
 File.WriteAllText(Path.Combine(otherLoader, "xinput1_4.dll"), "");

@@ -1,5 +1,7 @@
 # Fast Steam Tools
 
+На Windows доступен экспериментальный режим совместимости для Lua-игр, которые также есть в семейной библиотеке Steam. Его можно отключить в настройках FST; после изменения настройки перезапустите Steam.
+
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 
 FST — утилита для добавления игр в Steam через lua-манифесты.
@@ -91,10 +93,6 @@ sudo dnf remove fast-steam-tools
 ## Сборка из исходников
 
 Нужен .NET 9 SDK. Из корня репозитория:
-
-Для Windows также нужны CMake и инструменты C++ x64 Visual Studio с Windows SDK.
-Сборка установщика включает экспериментальный загрузчик с автоматической
-обработкой Lua-игр. [Настройка, сборка и ограничения](docs/WINDOWS-FAMILY-LOADER.md).
 
 ```powershell
 # Windows
