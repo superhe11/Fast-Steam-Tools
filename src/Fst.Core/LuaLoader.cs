@@ -20,7 +20,7 @@ public static class LuaLoader
     public const string UnsupportedMessage = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.";
     public const string Source = "FST/BetterSteamTools-family";
     public const string Version = "fst-family-5feba0f.1";
-    public const string ArchiveUrl = "https://github.com/superhe11/Fast-Steam-Tools/releases/download/loader-family-5feba0f.1/OpenSteamTool.zip";
+    public const string ArchiveUrl = "https://github.com/user-attachments/files/35944315/OpenSteamTool.zip";
     public const string ArchiveSha256 = "495B79558C5AED423531653769D54C45825BE972D674757AC0D68249CBEB86E1";
     public static readonly string[] Files = ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"];
     // BetterSteamTools hooks Steam through signatures (pattern) and an IPC spec (ipc) published per steamclient64.dll/steamui.dll build.
