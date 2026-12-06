@@ -71,7 +71,7 @@ jobs:
     name: Build Windows installer
     runs-on: windows-latest
     needs: csharp
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -83,6 +83,9 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: ./tools/Build-Setup.ps1
+
+      - name: Verify the newly built bundled loader integration
+        run: dotnet run --project tests/Fst.Tests/Fst.Tests.csproj -c Release
 
       - name: Verify installer payload
         shell: pwsh
@@ -99,11 +102,16 @@ jobs:
           if ((Get-FileHash $testExe).Hash -ne (Get-FileHash './dist-next/FST.exe').Hash) {
             throw 'Installer payload mismatch'
           }
+          $bundle = Start-Process $testExe -ArgumentList '--verify-loader-bundle' -WindowStyle Hidden -Wait -PassThru
+          if ($bundle.ExitCode -ne 0) { throw 'Installed application has an invalid loader bundle' }
 
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: fst-windows-x64
-          path: release/FST-Setup.exe
+          path: |
+            release/FST-Setup.exe
+            release/BetterSteamTools-source.tar.gz
+            release/BetterSteamTools-LICENSE.txt
           if-no-files-found: error
           retention-days: 14
 

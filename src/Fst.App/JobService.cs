@@ -191,9 +191,11 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
         try
         {
             var files = LuaLoader.NeedsInstall(settings.SteamRoot, LoaderStateFile)
-                ? await LuaLoader.DownloadAndInstallAsync(settings.SteamRoot, Settings.DataRoot, LoaderStateFile, ct: ct) : [];
+                ? await LuaLoader.InstallBundledAsync(settings.SteamRoot, Settings.DataRoot, LoaderStateFile, ct: ct) : [];
             if (files.Length > 0)
                 Log("BetterSteamTools {0} installed into the Steam folder: {1}", LuaLoader.Version, string.Join(", ", files.Select(Path.GetFileName)));
+            if (LuaLoader.IsManagedFamilyLoader(settings.SteamRoot, LoaderStateFile))
+                FamilySharingConfig.EnsureDefaults(settings.SteamRoot, Path.Combine(Settings.DataRoot, "backups"));
             var signatures = await LuaLoader.EnsureSignaturesAsync(settings.SteamRoot, ct: ct, log: Log);
             UnsupportedSteamFiles = signatures.Unsupported;
             if (signatures.Installed.Length > 0)

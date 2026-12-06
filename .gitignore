@@ -8,6 +8,9 @@ packages/
 RyuuManifestTool/
 *.exe
 *.zip
+!packaging/windows/loader/OpenSteamTool.zip
+/native/BetterSteamTools/build*/
+/native/BetterSteamTools/.deps/
 release/
 *.rar
 *.7z

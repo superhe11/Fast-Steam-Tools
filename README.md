@@ -1,5 +1,9 @@
 # Fast Steam Tools
 
+Windows builds bundle the experimental family-compatible Lua loader. Building
+the Windows installer also requires CMake and the Visual Studio C++ x64 toolchain.
+See [build details and limitations](docs/WINDOWS-FAMILY-LOADER.md).
+
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 
 FST is a utility for adding games to Steam using Lua manifests.

@@ -18,11 +18,10 @@ public static class LuaLoader
     public static readonly string[] Markers = ["OpenSteamTool.dll", "xinput1_4.dll", "dwmapi.dll", "hid.dll"];
     public const string MissingMessage = "No Lua loader was found in the Steam folder, so Steam cannot see added games. Install BetterSteamTools (dwmapi.dll, xinput1_4.dll and OpenSteamTool.dll next to steam.exe) or select the correct Steam folder in Folders.";
     public const string UnsupportedMessage = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.";
-    // Pinned release: the archive hash is checked before anything is written into the Steam folder.
-    public const string Source = "madoiscool/BetterSteamTools";
-    public const string Version = "1.0.4";
-    public const string ArchiveUrl = "https://github.com/madoiscool/BetterSteamTools/releases/download/v1.0.4/OpenSteamTool-v1.0.4-Release.zip";
-    public const string ArchiveSha256 = "06a32ffbf86dbb281eefb143dc4d90a7710889aed550cc923c4ccdc5a8455e34";
+    public const string Source = "FST/BetterSteamTools-family";
+    public const string Version = "fst-family-5feba0f.1";
+    public const string SourceCommit = "5feba0ffb733a6d993da8ccadc3df191c2a6a485";
+    public static string ArchiveSha256 => BundledLoader.Manifest.ArchiveSHA256;
     public static readonly string[] Files = ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"];
     // BetterSteamTools hooks Steam through signatures (pattern) and an IPC spec (ipc) published per steamclient64.dll/steamui.dll build.
     private static readonly (string Channel, string Component, string File)[] Components = [("pattern", "steamclient", "steamclient64.dll"), ("pattern", "steamui", "steamui.dll"), ("ipc", "steamclient", "steamclient64.dll")];
@@ -260,37 +259,47 @@ public static class LuaLoader
             : Regex.IsMatch(entry.Key, @"^0x[0-9A-Fa-f]{1,8}$") && new[] { "rva", "sig" }.Any(key => table.TryGetValue(key, out var field) && field is string s && !string.IsNullOrWhiteSpace(s))));
     }
 
-    public static async Task<string[]> DownloadAndInstallAsync(string steamRoot, string tempDirectory, string stateFile, HttpClient? httpClient = null, CancellationToken ct = default)
+    public static async Task<string[]> InstallBundledAsync(string steamRoot, string tempDirectory, string stateFile, CancellationToken ct = default)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
+        FamilySharingConfig.Validate(steamRoot);
         Directory.CreateDirectory(tempDirectory);
         var archive = Path.Combine(tempDirectory, "opensteamtool-" + Guid.NewGuid().ToString("N") + ".zip");
-        var client = httpClient ?? new HttpClient();
-        // HttpClient.Timeout stops at the headers with ResponseHeadersRead; this budget also covers a stalled body.
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromMinutes(2));
         try
         {
-            using (var request = new HttpRequestMessage(HttpMethod.Get, ArchiveUrl))
+            await using (var source = BundledLoader.OpenArchive())
+            await using (var target = File.Create(archive))
+                await source.CopyToAsync(target, ct);
+            ct.ThrowIfCancellationRequested();
+            if (NeedsInstall(steamRoot, stateFile) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
             {
-                request.Headers.UserAgent.ParseAdd("FST/0.1");
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > 16L * 1024 * 1024)
-                    throw new InvalidDataException("The BetterSteamTools archive is too large.");
-                await using var source = await response.Content.ReadAsStreamAsync(budget.Token);
-                await using var target = File.Create(archive);
-                await source.CopyToAsync(target, budget.Token);
-                if (target.Length > 16L * 1024 * 1024)
-                    throw new InvalidDataException("The BetterSteamTools archive is too large.");
+                var backup = Path.Combine(tempDirectory, "backups", "loader-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(backup);
+                foreach (var name in Files.Append("opensteamtool.toml"))
+                    if (File.Exists(Path.Combine(steamRoot, name)))
+                        File.Copy(Path.Combine(steamRoot, name), Path.Combine(backup, name));
+                if (File.Exists(stateFile))
+                    File.Copy(stateFile, Path.Combine(backup, "loader-state.json"));
+                File.WriteAllText(Path.Combine(backup, "restore.json"), JsonSerializer.Serialize(new
+                {
+                    SteamRoot = steamRoot,
+                    StateFile = stateFile
+                }));
             }
-            return Install(archive, steamRoot, stateFile);
+            var files = Install(archive, steamRoot, stateFile);
+            if (IsManagedFamilyLoader(steamRoot, stateFile))
+                FamilySharingConfig.EnsureDefaults(steamRoot, Path.Combine(tempDirectory, "backups"));
+            using var zip = ZipFile.OpenRead(archive);
+            var notices = Path.Combine(tempDirectory, "loader-licenses");
+            Directory.CreateDirectory(notices);
+            foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("LICENSES/", StringComparison.Ordinal) && e.Name == e.FullName[9..]))
+                entry.ExtractToFile(Path.Combine(notices, entry.Name), true);
+            zip.GetEntry("source.json")?.ExtractToFile(Path.Combine(notices, "source.json"), true);
+            return files;
         }
         finally
         {
-            if (httpClient == null)
-                client.Dispose();
             try
             {
                 File.Delete(archive);
@@ -299,12 +308,18 @@ public static class LuaLoader
         }
     }
 
-    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version)
+    public static bool IsManagedFamilyLoader(string steamRoot, string stateFile)
+    {
+        var state = ReadState(stateFile);
+        return state is { Source: Source, Version: Version } && !ForeignLoader(steamRoot, state) && Files.All(name => Owned(state, Path.Combine(steamRoot, name)));
+    }
+
+    public static string[] Install(string archive, string steamRoot, string stateFile, string? expectedSha256 = null, string version = Version)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
         using (var stream = File.OpenRead(archive))
-            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expectedSha256 ?? ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The BetterSteamTools archive checksum does not match.");
         using var zip = ZipFile.OpenRead(archive);
         var payload = Files.Select(name =>

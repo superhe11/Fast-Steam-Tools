@@ -11,6 +11,15 @@ internal static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length == 1 && args[0] == "--verify-loader-bundle")
+        {
+            try
+            {
+                BundledLoader.Verify();
+            }
+            catch { Environment.ExitCode = 1; }
+            return;
+        }
         try
         {
             var importIndex = Array.IndexOf(args, "--ryuu-config");

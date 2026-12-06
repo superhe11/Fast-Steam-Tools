@@ -92,6 +92,10 @@ sudo dnf remove fast-steam-tools
 
 Нужен .NET 9 SDK. Из корня репозитория:
 
+Для Windows также нужны CMake и инструменты C++ x64 Visual Studio с Windows SDK.
+Сборка установщика включает экспериментальный загрузчик с автоматической
+обработкой Lua-игр. [Настройка, сборка и ограничения](docs/WINDOWS-FAMILY-LOADER.md).
+
 ```powershell
 # Windows
 powershell -NoProfile -File tools/Build-Setup.ps1

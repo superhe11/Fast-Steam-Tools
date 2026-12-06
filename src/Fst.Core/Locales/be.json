@@ -239,7 +239,10 @@
     "Installed version: {0}. Open the release page for downloads and installation instructions.": "Усталяваная версія {0}. Адкрыйце старонку рэлізу, каб спампаваць абнаўленне і прачытаць інструкцыю па ўсталяванні.",
     "Critical announcements ({0})": "Крытычныя аб’явы ({0})",
     "A new version is available. Open the release page to download it.": "Даступная новая версія. Спампуйце яе на старонцы рэлізу.",
-    "Download": "Спампаваць"
+    "Download": "Спампаваць",
+    "Experimental family compatibility": "Эксперыментальная сумяшчальнасць з сямейнай бібліятэкай",
+    "Restart Steam after changing family compatibility.": "Перазапусціце Steam пасля змены сумяшчальнасці з сямейнай бібліятэкай.",
+    "The FST family-compatible loader is not installed.": "Загрузчык FST з падтрымкай сямейнай сумяшчальнасці не ўсталяваны."
   },
   "store": {
     "Connect Ryuu": "Падключыць Ryuu",
