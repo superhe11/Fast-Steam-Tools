@@ -23,6 +23,24 @@ static class FamilyModuleTests
         FamilyModuleControl.WriteAtomic(control, text);
         FamilyModuleControl.WriteAtomic(control, "enabled=0\n");
         check(File.ReadAllText(control) == "enabled=0\n" && Directory.GetFiles(Path.GetDirectoryName(control)!).Length == 1, "control updates replace the complete document atomically");
+        using (var snapshot = new StreamReader(File.Open(control, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+        {
+            FamilyModuleControl.WriteAtomic(control, "enabled=1\n");
+            check(snapshot.ReadToEnd() == "enabled=0\n" && FamilyModuleControl.ReadShared(control) == "enabled=1\n", "a shared reader keeps its complete snapshot during atomic replacement");
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            using var legacy = File.Open(control, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var started = new ManualResetEventSlim();
+            var unlock = Task.Run(() => { started.Set(); Thread.Sleep(35); legacy.Dispose(); });
+            started.Wait();
+            try
+            {
+                FamilyModuleControl.WriteAtomic(control, "enabled=0\n");
+            }
+            finally { unlock.GetAwaiter().GetResult(); }
+            check(FamilyModuleControl.ReadShared(control) == "enabled=0\n" && Directory.GetFiles(Path.GetDirectoryName(control)!).Length == 1, "atomic replacement retries a transient legacy sharing conflict without leaking temporary files");
+        }
         try
         {
             c.Serialize("bad\nsession", true, [lua]);

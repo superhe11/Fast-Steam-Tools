@@ -14,3 +14,24 @@ extern "C" __declspec(dllexport) void InstallMockHooks(void* send,void* receive)
     DetourAttach(reinterpret_cast<PVOID*>(&originalReceive),reinterpret_cast<PVOID>(ReceiveHook));
     DetourTransactionCommit();
 }
+
+using TestFunction = int(*)(int);
+TestFunction originalTest;
+int independentCalls = 0;
+int IndependentHook(int x) { ++independentCalls; return originalTest(x); }
+extern "C" __declspec(dllexport) LONG PrepareIndependentHook(void* target) {
+    originalTest = reinterpret_cast<TestFunction>(target);
+    independentCalls = 0;
+    LONG result = DetourTransactionBegin();
+    if (result == NO_ERROR) result = DetourAttach(reinterpret_cast<PVOID*>(&originalTest),reinterpret_cast<PVOID>(IndependentHook));
+    if (result != NO_ERROR) DetourTransactionAbort();
+    return result;
+}
+extern "C" __declspec(dllexport) LONG CommitIndependentHook() { return DetourTransactionCommit(); }
+extern "C" __declspec(dllexport) LONG RemoveIndependentHook() {
+    LONG result = DetourTransactionBegin();
+    if (result == NO_ERROR) result = DetourDetach(reinterpret_cast<PVOID*>(&originalTest),reinterpret_cast<PVOID>(IndependentHook));
+    if (result != NO_ERROR) { DetourTransactionAbort(); return result; }
+    return DetourTransactionCommit();
+}
+extern "C" __declspec(dllexport) int IndependentCalls() { return independentCalls; }

@@ -1,4 +1,5 @@
 #include "Filter.h"
+#include "HookGuard.h"
 #include <windows.h>
 #include <tlhelp32.h>
 #include <wincrypt.h>
@@ -21,12 +22,13 @@ using Send = bool(*)(void*, int, uint8_t*, uint32_t);
 using Receive = void*(*)(void*, void*);
 Send originalSend = nullptr;
 Receive originalReceive = nullptr;
-std::atomic<bool> started{false}, enabled{false}, fault{false};
+std::atomic<bool> started{false}, enabled{false}, fault{false}, sendBufferLimit{false};
 std::atomic<uint64_t> sends{0}, receives{0};
 std::atomic<unsigned> layout{0};
 std::atomic<std::shared_ptr<const FamilyFix::Targets>> targets{std::make_shared<const FamilyFix::Targets>()};
 std::mutex probeMutex, storageMutex;
-std::vector<std::unique_ptr<FamilyFix::Bytes>> storage;
+constexpr size_t SendStorageLimit = 8*1024*1024;
+uint8_t* sendStorage = nullptr;
 size_t storedBytes = 0;
 thread_local bool inHook = false;
 
@@ -68,10 +70,23 @@ struct Config {
     FamilyFix::Targets targets;
 };
 Config Read(const std::filesystem::path& path) {
-    std::ifstream input(path); std::string line; std::map<std::string,std::string> values; size_t total = 0;
-    if (!input) throw std::runtime_error("control-missing");
+    using Handle = std::unique_ptr<void,decltype(&CloseHandle)>;
+    HANDLE raw = CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+        nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (raw == INVALID_HANDLE_VALUE) throw std::runtime_error("control-missing");
+    Handle file(raw,CloseHandle);
+    std::string content;
+    char buffer[8192];
+    DWORD length = 0;
+    do {
+        if (!ReadFile(file.get(),buffer,sizeof(buffer),&length,nullptr)) throw std::runtime_error("control-read-failed");
+        if (content.size()+length > 256*1024) throw std::runtime_error("control-too-large");
+        content.append(buffer,length);
+    } while (length);
+    file.reset();
+    std::istringstream input(content); std::string line; std::map<std::string,std::string> values;
     while (std::getline(input,line)) {
-        total += line.size(); if (total > 256*1024) throw std::runtime_error("control-too-large");
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         auto eq = line.find('='); if (eq == std::string::npos || !values.emplace(line.substr(0,eq),line.substr(eq+1)).second) throw std::runtime_error("invalid-control");
     }
     if (values["format"] != "1" || values["session"].size() != 32 || (values["enabled"] != "0" && values["enabled"] != "1")) throw std::runtime_error("invalid-control");
@@ -99,7 +114,7 @@ bool Signature(std::span<const uint8_t> disk, std::string signature) {
     }
     return index >= 5;
 }
-uint8_t* Resolve(HMODULE module, const Config& c, uint32_t rva, const std::string& signature, const std::filesystem::path& path) {
+uint8_t* Resolve(HMODULE module, const Config& c, uint32_t rva, const std::string& signature, const std::filesystem::path& path, FamilyFix::HookEntry& guard) {
     auto base = reinterpret_cast<uint8_t*>(module);
     if (!Memory(base,sizeof(IMAGE_DOS_HEADER))) return nullptr;
     auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -119,26 +134,24 @@ uint8_t* Resolve(HMODULE module, const Config& c, uint32_t rva, const std::strin
             if (offset+64 <= disk.size() && (section.Characteristics & IMAGE_SCN_MEM_EXECUTE)) matched = Signature(std::span<const uint8_t>(disk).subspan(size_t(offset),64),signature);
         }
     }
-    if (!matched || !Memory(base+rva,64)) return nullptr;
-    if (Signature({base+rva,64},signature)) return base+rva;
+    if (!matched) return nullptr;
+    guard.entry = base+rva;
+    auto memory = guard.observed.Read(guard.entry,64);
+    if (memory.empty()) return nullptr;
+    if (Signature(memory,signature)) return guard.entry;
     // DetourCodeFromPointer deliberately does not follow a normal x64 E9 detour.
     // Inspect only jump stubs to identify an existing hook's owner; attach to the
     // original entry below so Detours preserves the complete existing chain.
-    auto code = base+rva;
+    auto code = guard.entry;
     for (unsigned hop=0;hop<8;++hop) {
-        if (!Memory(code,16)) return nullptr;
-        if (code[0] == 0xe9) { int32_t delta; std::memcpy(&delta,code+1,4); code += 5+delta; }
-        else if (code[0] == 0xeb) code += 2+static_cast<int8_t>(code[1]);
-        else if (code[0] == 0xff && code[1] == 0x25) {
-            int32_t delta; std::memcpy(&delta,code+2,4); auto slot = code+6+delta;
-            if (!Memory(slot,8)) return nullptr;
-            std::memcpy(&code,slot,8);
-        } else return nullptr;
+        auto bytes = hop == 0 ? memory : guard.observed.Read(code,16);
+        code = FamilyFix::JumpTarget(code,bytes,guard.observed);
+        if (!code) return nullptr;
         HMODULE owner = nullptr;
         if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(code),&owner)) {
             wchar_t ownerPath[32768]{}; GetModuleFileNameW(owner,ownerPath,32768);
             if (_wcsicmp(std::filesystem::path(ownerPath).filename().c_str(),L"OpenSteamTool.dll") != 0 || _wcsicmp(std::filesystem::path(ownerPath).parent_path().c_str(),path.parent_path().c_str()) != 0) return nullptr;
-            return base+rva;
+            return guard.observed.Unchanged() ? guard.entry : nullptr;
         }
     }
     return nullptr;
@@ -162,7 +175,7 @@ unsigned PacketLayout(void* packet) {
     return 0;
 }
 bool SendHook(void* self,int opcode,uint8_t* data,uint32_t size) {
-    if (inHook || !enabled.load() || opcode != 2 || !Memory(data,size)) return originalSend(self,opcode,data,size);
+    if (inHook || !enabled.load() || fault.load() || sendBufferLimit.load() || opcode != 2 || !Memory(data,size)) return originalSend(self,opcode,data,size);
     inHook = true;
     try {
         auto selected = targets.load();
@@ -170,18 +183,28 @@ bool SendHook(void* self,int opcode,uint8_t* data,uint32_t size) {
         if (result.suppress) { ++sends; inHook = false; return true; }
         if (result.changed) {
             uint8_t* buffer = nullptr; uint32_t length = uint32_t(result.bytes.size());
-            { std::lock_guard lock(storageMutex);
-              // Keep buffers alive for the process lifetime: Steam's asynchronous send must never receive a dangling pointer.
-              if (storedBytes+length <= 8*1024*1024) { auto bytes = std::make_unique<FamilyFix::Bytes>(std::move(result.bytes)); buffer = bytes->data(); storedBytes += length; storage.push_back(std::move(bytes)); }
+            {
+                std::lock_guard lock(storageMutex);
+                // The lifetime of the asynchronous sender's input is unknown.
+                // Give each send distinct storage, retained until process exit.
+                const size_t padded = (size_t(length)+15)&~size_t(15);
+                if (!sendBufferLimit.load() && padded <= SendStorageLimit-storedBytes) {
+                    if (!sendStorage)
+                        sendStorage = static_cast<uint8_t*>(VirtualAlloc(nullptr,SendStorageLimit,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+                    if (!sendStorage) throw std::bad_alloc();
+                    buffer = sendStorage+storedBytes;
+                    std::memcpy(buffer,result.bytes.data(),length);
+                    storedBytes += padded;
+                } else sendBufferLimit.store(true);
             }
             if (buffer) { ++sends; bool answer = originalSend(self,opcode,buffer,length); inHook = false; return answer; }
-            fault.store(true); enabled.store(false);
+            enabled.store(false);
         }
     } catch (...) { fault.store(true); enabled.store(false); }
     bool answer = originalSend(self,opcode,data,size); inHook = false; return answer;
 }
 void* ReceiveHook(void* self,void* packet) {
-    if (inHook || !enabled.load() || !packet) return originalReceive(self,packet);
+    if (inHook || !enabled.load() || fault.load() || sendBufferLimit.load() || !packet) return originalReceive(self,packet);
     inHook = true;
     try {
         if (unsigned offset = PacketLayout(packet)) {
@@ -198,34 +221,88 @@ void* ReceiveHook(void* self,void* packet) {
     } catch (...) { fault.store(true); enabled.store(false); }
     void* answer = originalReceive(self,packet); inHook = false; return answer;
 }
-bool Install(uint8_t* send,uint8_t* receive) {
-    originalSend = reinterpret_cast<Send>(send); originalReceive = reinterpret_cast<Receive>(receive);
-    if (DetourTransactionBegin() != NO_ERROR) return false;
-    std::vector<HANDLE> threads;
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
-    bool ok = snapshot != INVALID_HANDLE_VALUE;
+enum class InstallResult { Failed, Changed, Installed };
+InstallResult Install(FamilyFix::HookEntry& send,FamilyFix::HookEntry& receive,FamilyFix::HookSnapshot& installedSend,FamilyFix::HookSnapshot& installedReceive) {
+    originalSend = reinterpret_cast<Send>(send.entry); originalReceive = reinterpret_cast<Receive>(receive.entry);
+    using Handle = std::unique_ptr<void,decltype(&CloseHandle)>;
+    std::vector<Handle> threads;
+    HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+    if (raw == INVALID_HANDLE_VALUE) return InstallResult::Failed;
+    Handle snapshot(raw,CloseHandle);
     THREADENTRY32 item{}; item.dwSize = sizeof(item);
-    if (ok && !Thread32First(snapshot,&item)) ok = false;
-    if (ok) do {
+    if (!Thread32First(snapshot.get(),&item)) return InstallResult::Failed;
+    do {
         if (item.th32OwnerProcessID != GetCurrentProcessId() || item.th32ThreadID == GetCurrentThreadId()) continue;
-        HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,item.th32ThreadID);
-        if (!thread) { if (GetLastError() != ERROR_INVALID_PARAMETER) ok = false; continue; }
-        threads.push_back(thread); if (DetourUpdateThread(thread) != NO_ERROR) ok = false;
-    } while (Thread32Next(snapshot,&item));
-    if (snapshot != INVALID_HANDLE_VALUE) CloseHandle(snapshot);
-    if (ok) ok = DetourAttach(reinterpret_cast<PVOID*>(&originalSend),reinterpret_cast<PVOID>(SendHook)) == NO_ERROR && DetourAttach(reinterpret_cast<PVOID*>(&originalReceive),reinterpret_cast<PVOID>(ReceiveHook)) == NO_ERROR;
-    LONG result = ok ? DetourTransactionCommit() : DetourTransactionAbort();
-    for (auto handle : threads) CloseHandle(handle);
-    return ok && result == NO_ERROR;
+        Handle thread(OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,item.th32ThreadID),CloseHandle);
+        if (!thread) { if (GetLastError() != ERROR_INVALID_PARAMETER) return InstallResult::Failed; continue; }
+        threads.push_back(std::move(thread));
+    } while (Thread32Next(snapshot.get(),&item));
+    if (GetLastError() != ERROR_NO_MORE_FILES) return InstallResult::Failed;
+    snapshot.reset();
+    // Abort even if Begin acquired the transaction but failed to prepare its
+    // trampolines. On every exit, the transaction resumes threads before handles close.
+    struct Transaction {
+        bool pending = true;
+        ~Transaction() { if (pending) DetourTransactionAbort(); }
+    } transaction;
+    if (DetourTransactionBegin() != NO_ERROR) return InstallResult::Failed;
+    auto sendPointer = reinterpret_cast<PVOID*>(&originalSend);
+    auto receivePointer = reinterpret_cast<PVOID*>(&originalReceive);
+    if (!send.Prepare(sendPointer,reinterpret_cast<PVOID>(SendHook)) ||
+        !receive.Prepare(receivePointer,reinterpret_cast<PVOID>(ReceiveHook))) return InstallResult::Changed;
+    // Finish all ordinary allocations and handle enumeration before suspending any thread.
+    for (const auto& thread : threads)
+        if (DetourUpdateThread(thread.get()) != NO_ERROR) return InstallResult::Failed;
+    // A separate Detours instance may have committed while our trampolines were
+    // being prepared. Abort instead of overwriting its new entry or jump chain.
+    if (!send.Ready(sendPointer) || !receive.Ready(receivePointer)) return InstallResult::Changed;
+    LONG result = DetourTransactionCommit();
+    transaction.pending = false;
+    if (result != NO_ERROR) return InstallResult::Failed;
+    if (!send.RecordInstalled(installedSend) || !receive.RecordInstalled(installedReceive)) return InstallResult::Changed;
+    return InstallResult::Installed;
+}
+DWORD ReplaceStatus(const std::filesystem::path& temp,const std::filesystem::path& path) {
+    using Handle = std::unique_ptr<void,decltype(&CloseHandle)>;
+    auto raw = CreateFileW(temp.c_str(),DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+        nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (raw == INVALID_HANDLE_VALUE) return GetLastError();
+    Handle file(raw,CloseHandle);
+    const auto& filename = path.native();
+    const size_t filenameBytes = filename.size()*sizeof(wchar_t);
+    std::vector<uint8_t> data(sizeof(FILE_RENAME_INFO)+filenameBytes+sizeof(wchar_t));
+    auto rename = reinterpret_cast<FILE_RENAME_INFO*>(data.data());
+    rename->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS|FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    rename->FileNameLength = static_cast<DWORD>(filenameBytes);
+    std::memcpy(rename->FileName,filename.c_str(),filenameBytes+sizeof(wchar_t));
+    if (SetFileInformationByHandle(file.get(),FileRenameInfoEx,rename,static_cast<DWORD>(data.size()))) return NO_ERROR;
+    const DWORD error = GetLastError();
+    file.reset();
+    if (error != ERROR_INVALID_FUNCTION && error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_PARAMETER) return error;
+    return MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING) ? NO_ERROR : GetLastError();
 }
 void Status(const std::filesystem::path& control,const std::string& session,const std::string& state) {
     auto path = control.parent_path()/(L"status-"+std::to_wstring(GetCurrentProcessId())+L".txt");
     auto temp = path; temp += L".tmp";
-    { std::ofstream file(temp,std::ios::trunc); file << "format=1\nsession=" << session << "\nstate=" << state << "\nsends=" << sends.load() << "\nreceives=" << receives.load() << "\n"; }
-    MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING);
+    {
+        std::ofstream file(temp,std::ios::trunc);
+        file << "format=1\nsession=" << session << "\nstate=" << state << "\nsends=" << sends.load() << "\nreceives=" << receives.load() << "\n";
+        file.close();
+        if (!file) { DeleteFileW(temp.c_str()); return; }
+    }
+    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+        const auto error = ReplaceStatus(temp,path);
+        if (error == NO_ERROR) return;
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED) break;
+        if (attempt < 4) Sleep(10*(attempt+1));
+    }
+    DeleteFileW(temp.c_str());
 }
 void Worker(std::filesystem::path control) {
-    bool attached = false; std::string session, attachedHash;
+    bool attached = false, hookChanged = false, metadataChanged = false;
+    std::string session;
+    Config attachedMetadata;
+    FamilyFix::HookSnapshot installedSend, installedReceive;
     for (;;) {
         try {
             auto config = Read(control); session = config.session;
@@ -233,8 +310,18 @@ void Worker(std::filesystem::path control) {
             bool fresh = std::filesystem::file_time_type::clock::now()-std::filesystem::last_write_time(control) < std::chrono::seconds(15);
             if (!fresh) { enabled.store(false); Status(control,session,"disabled:fst-not-running"); Sleep(1000); continue; }
             if (!config.enabled) { enabled.store(false); Status(control,session,"disabled"); }
+            else if (config.targets.empty()) { enabled.store(false); Status(control,session,"idle-no-targets"); }
+            else if (sendBufferLimit.load()) { enabled.store(false); Status(control,session,"restart-required:send-buffer-limit"); }
             else if (fault.load()) { enabled.store(false); Status(control,session,"error:filter-disabled-until-restart"); }
-            else if (attached && config.hash != attachedHash) { enabled.store(false); Status(control,session,"restart-required:steamclient-changed"); Sleep(1000); continue; }
+            else if (hookChanged || (attached && (!installedSend.Unchanged() || !installedReceive.Unchanged()))) {
+                hookChanged = true; enabled.store(false); Status(control,session,"restart-required:hook-changed");
+            }
+            else if (metadataChanged || (attached && (config.hash != attachedMetadata.hash ||
+                config.sendRva != attachedMetadata.sendRva || config.receiveRva != attachedMetadata.receiveRva ||
+                config.sendSignature != attachedMetadata.sendSignature || config.receiveSignature != attachedMetadata.receiveSignature ||
+                config.timestamp != attachedMetadata.timestamp || config.imageSize != attachedMetadata.imageSize))) {
+                metadataChanged = true; enabled.store(false); Status(control,session,"restart-required:steamclient-changed");
+            }
             else if (!attached) {
                 auto module = GetModuleHandleW(L"steamclient64.dll");
                 if (!module) Status(control,session,"waiting-steamclient");
@@ -243,17 +330,24 @@ void Worker(std::filesystem::path control) {
                     wchar_t path[32768]{}; GetModuleFileNameW(module,path,32768);
                     if (HashFile(path) != config.hash) Status(control,session,"unsupported:steamclient-changed");
                     else {
-                        auto send = Resolve(module,config,config.sendRva,config.sendSignature,path);
-                        auto receive = Resolve(module,config,config.receiveRva,config.receiveSignature,path);
+                        FamilyFix::HookEntry sendGuard, receiveGuard;
+                        auto send = Resolve(module,config,config.sendRva,config.sendSignature,path,sendGuard);
+                        auto receive = Resolve(module,config,config.receiveRva,config.receiveSignature,path,receiveGuard);
                         if (!send || !receive) Status(control,session,"unsupported:hook-validation-failed");
-                        else if (!(attached = Install(send,receive))) Status(control,session,"error:hook-transaction-failed");
-                        else attachedHash = config.hash;
+                        else {
+                            attachedMetadata = config;
+                            const auto result = Install(sendGuard,receiveGuard,installedSend,installedReceive);
+                            attached = result == InstallResult::Installed;
+                            hookChanged = result == InstallResult::Changed;
+                            if (hookChanged) Status(control,session,"restart-required:hook-changed");
+                            else if (!attached) Status(control,session,"error:hook-transaction-failed");
+                        }
                     }
                 }
             }
-            if (config.enabled && attached && !fault.load()) {
+            if (config.enabled && !config.targets.empty() && attached && !fault.load() && !sendBufferLimit.load() && !hookChanged && !metadataChanged) {
                 enabled.store(true);
-                Status(control,session,config.targets.empty() ? "idle-no-targets" : layout.load() == 0 ? "waiting-packets" : "active");
+                Status(control,session,layout.load() == 0 ? "waiting-packets" : "active");
             }
         } catch (...) { enabled.store(false); Status(control,session,"error:invalid-control"); }
         Sleep(1000);

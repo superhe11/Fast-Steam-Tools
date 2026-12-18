@@ -180,19 +180,34 @@ internal sealed class SettingsForm : FstWindow
         UiTheme.SetText(steamAction, blocked ? "Allow updates" : "Roll back Steam");
         restartButton.Top = showAction ? 12 : 32;
         restartButton.Height = showAction ? 36 : 38;
-        UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : FamilyModuleStatus());
+        UiTheme.SetText(steamDetail, SteamDetailStatus(steamNote, unsupported, blocked, familyModule?.State));
         steamTitle.Top = steamDetail.Text.Length > 0 ? 16 : (104 - steamTitle.Height) / 2;
     }
 
-    private string FamilyModuleStatus()
+    internal static string SteamDetailStatus(string note, bool unsupported, bool blocked, string? familyState)
     {
-        var state = familyModule?.State;
+        var family = FamilyModuleStatus(familyState);
+        if (note.Length > 0)
+            return note;
+        if (unsupported)
+            return "BetterSteamTools does not support this Steam build";
+        if (familyState?.StartsWith("restart-required:") == true)
+            return family;
+        return blocked ? "Steam updates are disabled by FST" : family;
+    }
+
+    private static string FamilyModuleStatus(string? state)
+    {
         if (state == "active")
             return L.T("Family module active");
         if (state == "waiting-packets")
             return L.T("Family module: waiting for Steam traffic");
         if (state?.StartsWith("unsupported:") == true)
             return L.T("Family module does not support this Steam build. See logs.");
+        if (state == "restart-required:send-buffer-limit")
+            return L.T("Family module reached its memory limit. Restart Steam to enable it again.");
+        if (state is "restart-required:hook-changed" or "restart-required:steamclient-changed")
+            return L.T("Steam compatibility changed. Restart Steam to enable the family module again.");
         if (state?.StartsWith("restart-required:") == true)
             return L.T("Restart Steam to load the updated family module.");
         if (state?.StartsWith("error:") == true)

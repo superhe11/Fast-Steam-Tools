@@ -1,6 +1,6 @@
 # Fast Steam Tools
 
-Windows includes an experimental family compatibility module for Lua-added games, managed separately from BetterSteamTools and its automatic updates. Keep FST running to use it; you can disable it in FST settings.
+Windows includes an experimental family compatibility module for Lua-added games, managed separately from BetterSteamTools and its automatic updates. Enable it in FST settings and keep FST running to use it.
 
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 

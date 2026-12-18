@@ -16,8 +16,12 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
     private readonly HashSet<(int Pid, long Start)> attempted = [];
     private readonly Dictionary<(int Pid, long Start), string> startupFailures = [];
     private readonly Dictionary<string, string> controls = new(StringComparer.OrdinalIgnoreCase);
-    private string? metadataKey;
-    private DateTime metadataRetry;
+    private bool controlsInitialized;
+    private string? payloadPath;
+    private string? clientKey;
+    private DateTime clientRetry;
+    private FamilyModuleControl.ClientInfo? clientInfo;
+    private string? trackerText;
     private FamilyModuleControl metadata = FamilyModuleControl.Unsupported;
     private string state = "waiting-steam";
     public string State => Volatile.Read(ref state);
@@ -36,7 +40,8 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
         if (State == value)
             return;
         Volatile.Write(ref state, value);
-        JobService.Log("Family module: {0}", value);
+        if (dataRoot == null)
+            JobService.Log("Family module: {0}", value);
     }
     public async Task RunAsync(CancellationToken ct)
     {
@@ -48,7 +53,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
                 {
                     Tick();
                 }
-                catch (Exception e) { StateChanged("error:" + e.GetBaseException().Message); }
+                catch (Exception e) { Stop(); StateChanged("error:" + e.GetBaseException().Message); }
                 await Task.Delay(2000, ct);
             }
         }
@@ -58,101 +63,163 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
     // Called on one background worker. Kept separate for isolated lifecycle tests.
     internal void Tick()
     {
+        // A previous FST version may have left an enabled heartbeat, including one
+        // generated from an older spelling of the Steam path. Revoke those first.
+        var disabled = FamilyModuleControl.Unsupported.SerializeTargets(session, false, []);
+        if (!controlsInitialized)
+        {
+            if (Directory.Exists(root))
+                foreach (var directory in new DirectoryInfo(root).EnumerateDirectories().Where(d => d.Name.Length == 16 && d.Name.All(Uri.IsHexDigit) && !d.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+                {
+                    var previous = Path.Combine(directory.FullName, "control.txt");
+                    if (File.Exists(previous))
+                        Publish(previous, disabled);
+                }
+            controlsInitialized = true;
+        }
         if (!Available)
         {
             StateChanged("unavailable:payload-missing");
             return;
         }
-        var steamRoot = Path.GetFullPath(settings.SteamRoot);
-        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(steamRoot.ToUpperInvariant())))[..16];
-        var control = Path.Combine(root, key, "control.txt");
-        foreach (var old in controls.Keys.Where(p => !p.Equals(control, StringComparison.OrdinalIgnoreCase)).ToArray())
-            FamilyModuleControl.WriteAtomic(old, controls[old].Replace("enabled=1\n", "enabled=0\n"));
-        var client = new FileInfo(Path.Combine(steamRoot, "steamclient64.dll"));
-        var cacheRoot = Path.Combine(steamRoot, "opensteamtool", "pattern", "steamclient");
-        var cacheStamp = Directory.Exists(cacheRoot) ? Directory.GetLastWriteTimeUtc(cacheRoot).Ticks : 0;
-        var observed = $"{steamRoot}|{(client.Exists ? client.Length : 0)}|{(client.Exists ? client.LastWriteTimeUtc.Ticks : 0)}|{cacheStamp}";
-        if (metadataKey != observed || metadata == FamilyModuleControl.Unsupported && DateTime.UtcNow >= metadataRetry)
-        {
-            metadata = FamilyModuleControl.Read(steamRoot);
-            metadataKey = observed;
-            metadataRetry = DateTime.UtcNow.AddSeconds(15);
-        }
-        var content = metadata.Serialize(session, settings.FamilyCompatibilityEnabled, settings.LuaDirectories());
-        FamilyModuleControl.WriteAtomic(control, content); // Heartbeat: a stopped FST disables the worker after 15 seconds.
-        controls[control] = content;
         if (!settings.FamilyCompatibilityEnabled)
         {
+            Stop();
             StateChanged("disabled");
             return;
         }
+        if (string.IsNullOrWhiteSpace(settings.SteamRoot))
+        {
+            Stop();
+            StateChanged("waiting-steam");
+            return;
+        }
+        var steamRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.SteamRoot));
+        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(steamRoot.ToUpperInvariant())))[..16];
+        var control = Path.Combine(root, key, "control.txt");
+        foreach (var old in controls.Keys.Where(p => !p.Equals(control, StringComparison.OrdinalIgnoreCase) && controls[p] != disabled).ToArray())
+            Publish(old, disabled);
+        if (!controls.ContainsKey(control))
+            Publish(control, disabled);
+        var targets = FamilyModuleControl.ReadTargets(settings.LuaDirectories());
+        if (targets.Length == 0)
+        {
+            Publish(control, disabled);
+            StateChanged("idle-no-targets");
+            return;
+        }
+        var client = new FileInfo(Path.Combine(steamRoot, "steamclient64.dll"));
+        var observed = $"{steamRoot.ToUpperInvariant()}|{(client.Exists ? client.Length : 0)}|{(client.Exists ? client.LastWriteTimeUtc.Ticks : 0)}";
+        if (clientKey != observed || clientInfo == null && DateTime.UtcNow >= clientRetry)
+        {
+            clientInfo = FamilyModuleControl.ReadClient(steamRoot);
+            clientKey = observed;
+            clientRetry = DateTime.UtcNow.AddSeconds(15);
+            trackerText = null;
+            metadata = FamilyModuleControl.Unsupported;
+        }
+        // The small exact-hash TOML can be edited in place without changing its
+        // directory timestamp. Compare contents without rehashing the large DLL.
+        var currentText = clientInfo == null ? null : FamilyModuleControl.ReadTrackerText(steamRoot, clientInfo.Hash);
+        if (currentText != trackerText)
+        {
+            metadata = clientInfo == null ? FamilyModuleControl.Unsupported : FamilyModuleControl.Read(clientInfo, currentText);
+            trackerText = currentText;
+        }
+        if (metadata == FamilyModuleControl.Unsupported)
+        {
+            Publish(control, disabled);
+            StateChanged("unsupported:metadata-missing");
+            return;
+        }
+        var expected = payloadPath ??= Path.Combine(payloadRoot, Convert.ToHexString(SHA256.HashData(payload!)), "FstFamilyFix.dll");
         var processes = Process.GetProcessesByName("steam");
         try
         {
-            var found = false;
-            foreach (var process in processes)
+            var candidates = processes.Where(process => string.Equals(process.MainModule?.FileName, Path.Combine(steamRoot, "steam.exe"), StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (candidates.Length == 0)
             {
-                if (!string.Equals(process.MainModule?.FileName, Path.Combine(steamRoot, "steam.exe"), StringComparison.OrdinalIgnoreCase))
-                    continue;
-                found = true;
+                Publish(control, disabled);
+                StateChanged("waiting-steam");
+                return;
+            }
+            // The same control file is shared by processes for this installation.
+            // Never enable it while any of them has a different module loaded.
+            foreach (var process in candidates)
+                if (process.Modules.Cast<ProcessModule>().Any(m => m.ModuleName.Equals("FstFamilyFix.dll", StringComparison.OrdinalIgnoreCase) && !m.FileName.Equals(expected, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Publish(control, disabled);
+                    StateChanged("restart-required:module-updated");
+                    return;
+                }
+
+            string? blocked = null;
+            var nextState = "waiting-status";
+            foreach (var process in candidates)
+            {
                 var identity = (process.Id, process.StartTime.ToUniversalTime().Ticks);
                 var statusFile = Path.Combine(Path.GetDirectoryName(control)!, $"status-{process.Id}.txt");
                 if (attempted.Contains(identity))
                 {
                     if (startupFailures.TryGetValue(identity, out var failure))
                     {
-                        StateChanged(failure);
+                        blocked ??= failure;
                         continue;
                     }
                     if (File.Exists(statusFile) && DateTime.UtcNow - File.GetLastWriteTimeUtc(statusFile) < TimeSpan.FromSeconds(10))
                     {
-                        var status = File.ReadAllLines(statusFile).Select(l => l.Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
+                        var status = FamilyModuleControl.ReadShared(statusFile).Split('\n').Select(l => l.TrimEnd('\r').Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
                         if (status.GetValueOrDefault("session") == session && status.TryGetValue("state", out var result))
-                            StateChanged(result);
+                            nextState = result;
                         else
-                            StateChanged("waiting-status");
+                            blocked ??= "waiting-status";
                     }
-                    else if (!State.StartsWith("error:", StringComparison.Ordinal) && !State.StartsWith("restart-required:", StringComparison.Ordinal))
-                        StateChanged("error:module-status-missing-restart-steam");
+                    else
+                        blocked ??= "error:module-status-missing-restart-steam";
                     continue;
                 }
+                // Attach/start may block or fail; its worker sees a disabled file
+                // until the operation has successfully validated the loaded module.
+                Publish(control, disabled);
                 if (DateTime.UtcNow - process.StartTime.ToUniversalTime() < TimeSpan.FromSeconds(5) || !process.Modules.Cast<ProcessModule>().Any(m => m.ModuleName.Equals("OpenSteamTool.dll", StringComparison.OrdinalIgnoreCase)))
                 {
-                    StateChanged("waiting-bst");
-                    continue;
-                }
-                if (metadata == FamilyModuleControl.Unsupported)
-                {
-                    StateChanged("unsupported:metadata-missing");
+                    blocked ??= "waiting-bst";
                     continue;
                 }
                 // Recheck the embedded payload before every new Steam process loads it.
-                var deployed = Deploy();
+                Deploy(expected);
                 attempted.Add(identity); // Never repeatedly inject a process after an uncertain timeout/failure.
                 try
                 {
-                    var result = FamilyModuleInjector.Attach(process, steamRoot, deployed, control);
+                    var result = FamilyModuleInjector.Attach(process, steamRoot, expected, control);
                     if (result != "waiting-status")
+                    {
                         startupFailures[identity] = result;
-                    StateChanged(result);
+                        blocked ??= result;
+                    }
+                    else
+                        nextState = result;
                 }
                 catch (Exception e)
                 {
                     var failure = "error:" + e.GetBaseException().Message;
                     startupFailures[identity] = failure;
-                    StateChanged(failure);
+                    blocked ??= failure;
                 }
             }
-            if (!found)
-                StateChanged("waiting-steam");
+            Publish(control, blocked == null ? metadata.SerializeTargets(session, true, targets) : disabled);
+            StateChanged(blocked ?? nextState);
         }
         finally { foreach (var process in processes) process.Dispose(); }
     }
-    private string Deploy()
+    private void Publish(string control, string content)
+    {
+        FamilyModuleControl.WriteAtomic(control, content); // Heartbeat: a stopped FST disables the worker after 15 seconds.
+        controls[control] = content;
+    }
+    private void Deploy(string path)
     {
         var digest = SHA256.HashData(payload!);
-        var hash = Convert.ToHexString(digest);
-        var path = Path.Combine(payloadRoot, hash, "FstFamilyFix.dll");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using (var license = typeof(FamilyModuleService).Assembly.GetManifestResourceStream("Fst.App.Detours-LICENSE.txt"))
             if (license != null)
@@ -170,15 +237,15 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
-        return path;
     }
     internal void Stop()
     {
-        foreach (var (path, content) in controls)
+        var disabled = FamilyModuleControl.Unsupported.SerializeTargets(session, false, []);
+        foreach (var path in controls.Keys.ToArray())
             try
             {
-                FamilyModuleControl.WriteAtomic(path, content.Replace("enabled=1\n", "enabled=0\n"));
+                Publish(path, disabled);
             }
-            catch (Exception e) { JobService.Log("Could not disable family module: {0}", e.Message); }
+            catch (Exception e) { if (dataRoot == null) JobService.Log("Could not disable family module: {0}", e.Message); }
     }
 }

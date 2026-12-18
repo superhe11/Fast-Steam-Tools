@@ -13,7 +13,10 @@ public sealed class Settings
     public bool AutoUpdate { get; set; } = true;
     public bool MirrorManifests { get; set; } = true;
     public bool RestartAfterInstall { get; set; } = true;
-    public bool FamilyCompatibilityEnabled { get; set; } = true;
+    public bool FamilyCompatibilityEnabled
+    {
+        get; set;
+    }
     public bool RyuuImportAttempted
     {
         get; set;

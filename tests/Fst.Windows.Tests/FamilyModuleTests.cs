@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Fst.App;
 using Fst.Core;
 
@@ -34,11 +36,17 @@ static class FamilyModuleTests
         }
         finally { NativeLibrary.Free(local); }
         var metadata = FamilyModuleControl.Read(steam);
+        var validTracker = FamilyModuleControl.ReadShared(cache);
         check(metadata.Hash == hash && metadata.SendRva != 0 && metadata.ReceiveRva != 0, "sidecar resolves signatures for the exact isolated client hash");
         var lua = Path.Combine(steam, "config", "stplug-in");
         Directory.CreateDirectory(lua);
-        File.WriteAllText(Path.Combine(lua, "601220.lua"), "");
+        var target = Path.Combine(lua, "601220.lua");
+        File.WriteAllText(target, "");
         var settings = new Settings { SteamRoot = steam, LuaDirectory = lua };
+        check(!settings.FamilyCompatibilityEnabled && !JsonSerializer.Deserialize<Settings>("{}")!.FamilyCompatibilityEnabled,
+            "new and existing settings require explicit family module opt-in");
+        check(JsonSerializer.Deserialize<Settings>("{\"FamilyCompatibilityEnabled\":true}")!.FamilyCompatibilityEnabled,
+            "an existing explicit family module opt-in is preserved");
         var data = Path.Combine(root, "module-data");
         var service = new FamilyModuleService(settings, data);
         check(service.Available, "Windows build embeds the independent module");
@@ -47,7 +55,7 @@ static class FamilyModuleTests
         {
             try
             {
-                return File.ReadAllLines(output).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+                return FamilyModuleControl.ReadShared(output).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
             }
             catch (IOException) { return []; }
         }
@@ -66,13 +74,13 @@ static class FamilyModuleTests
             }
             throw new Exception(assertion + ": state=" + service.State + ", observation=" + string.Join(';', Observation()));
         }
-        Process Start(unsignedOffset offset, bool foreignHook = false)
+        Process Start(unsignedOffset offset, string? mode = null)
         {
             var start = new ProcessStartInfo(Path.Combine(steam, "steam.exe")) { WorkingDirectory = steam, UseShellExecute = false, CreateNoWindow = true };
             start.ArgumentList.Add(output);
             start.ArgumentList.Add(((int)offset).ToString());
-            if (foreignHook)
-                start.ArgumentList.Add("foreign");
+            if (mode != null)
+                start.ArgumentList.Add(mode);
             return Process.Start(start)!;
         }
         void Stop(Process p)
@@ -84,30 +92,81 @@ static class FamilyModuleTests
             }
             p.Dispose();
         }
+        bool Loaded(Process p)
+        {
+            p.Refresh();
+            return p.Modules.Cast<ProcessModule>().Any(m => m.ModuleName.Equals("FstFamilyFix.dll", StringComparison.OrdinalIgnoreCase));
+        }
         Process? process = null;
         try
         {
             service.Tick();
-            check(service.State == "waiting-steam", "sidecar waits for the selected Steam without starting it");
+            check(service.State == "disabled", "sidecar stays disabled before explicit opt-in");
+            settings.FamilyCompatibilityEnabled = true;
+            service.Tick();
+            check(service.State == "waiting-steam", "valid tracker metadata is cached before Steam starts");
+            settings.FamilyCompatibilityEnabled = false;
             process = Start(unsignedOffset.Stable);
+            Wait(() => DateTime.UtcNow - process.StartTime.ToUniversalTime() >= TimeSpan.FromSeconds(6) && Observation().GetValueOrDefault("selected") == "1",
+                "the isolated Steam process is ready while the sidecar is disabled");
+            check(service.State == "disabled" && !Loaded(process), "a running Steam with Lua targets does not load the DLL without opt-in");
+            File.Delete(target);
+            settings.FamilyCompatibilityEnabled = true;
+            service.Tick();
+            check(service.State == "idle-no-targets" && !Loaded(process), "an opted-in module with no Lua targets does not load the DLL");
+            File.WriteAllText(target, "");
+            var trackerDirectory = Path.GetDirectoryName(cache)!;
+            var directoryStamp = Directory.GetLastWriteTimeUtc(trackerDirectory);
+            var fileStamp = File.GetLastWriteTimeUtc(cache);
+            void EditTracker(string text)
+            {
+                File.WriteAllText(cache, text);
+                File.SetLastWriteTimeUtc(cache, fileStamp);
+                Directory.SetLastWriteTimeUtc(trackerDirectory, directoryStamp);
+            }
+            EditTracker(validTracker.Replace("name = \"RecvPkt\"", "name = \"Invalid\""));
+            service.Tick();
+            check(service.State == "unsupported:metadata-missing" && !Loaded(process), "in-place tracker edits are detected before injection even if timestamps do not change");
+            EditTracker(validTracker);
             Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "remote module loads through FST and chains after existing loader hooks");
             var observation = Observation();
             check(observation["other"] == "1" && observation["cleared"] == "1" && observation["preserved"] == "1", "native receive hook detects stable packet layout, preserves refcount/pointer, and leaves other games alone");
+            process.Refresh();
             var module = process.Modules.Cast<ProcessModule>().Single(m => m.ModuleName == "FstFamilyFix.dll");
             check(module.FileName.StartsWith(data, StringComparison.OrdinalIgnoreCase), "module is loaded outside BST/Steam's directory");
+            var originalControl = Directory.GetFiles(Path.Combine(data, "family-module"), "control.txt", SearchOption.AllDirectories).Single();
+            for (var i = 0; i < 50; ++i)
+                service.Tick();
+            check(service.State == "active", "concurrent heartbeat replacement remains stable while the native reader polls");
+            settings.SteamRoot = steam.ToUpperInvariant() + Path.DirectorySeparatorChar;
+            Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "an equivalent Steam path spelling preserves the running module");
+            check(Directory.GetFiles(Path.Combine(data, "family-module"), "control.txt", SearchOption.AllDirectories).Single() == originalControl,
+                "case and trailing separator use the same heartbeat path");
+            settings.SteamRoot = steam;
             // Replace the on-disk BST exactly as an updater would; loaded process/module remain valid.
             var bst = Path.Combine(steam, "OpenSteamTool.dll");
             File.Move(bst, bst + ".previous");
             File.Copy(Path.Combine(fixture, "OpenSteamTool.dll"), bst);
             File.AppendAllText(bst, "simulated-new-build");
             Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "replacing BST does not overwrite or disable the independent module");
-            settings.FamilyCompatibilityEnabled = false;
-            Wait(() => Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0", "disabling the feature restores normal messages without restarting Steam");
+            var statusPath = Path.Combine(Path.GetDirectoryName(originalControl)!, $"status-{process.Id}.txt");
+            using (var oldStatus = new StreamReader(File.Open(statusPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+            {
+                settings.FamilyCompatibilityEnabled = false;
+                Wait(() => Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0", "disabling the feature restores normal messages without restarting Steam");
+                Wait(() => FamilyModuleControl.ReadShared(statusPath).Replace("\r\n", "\n").Contains("state=disabled\n"), "native status can replace a document with a shared handle still open");
+                check(oldStatus.ReadToEnd().Replace("\r\n", "\n").Contains("state=active\n"), "the native status reader retains the previous complete snapshot");
+            }
             settings.FamilyCompatibilityEnabled = true;
             Wait(() => Observation().GetValueOrDefault("selected") == "0", "feature can be re-enabled in the same process");
-            File.Delete(Path.Combine(lua, "601220.lua"));
+            File.Delete(target);
             Wait(() => service.State == "idle-no-targets" && Observation().GetValueOrDefault("selected") == "1", "removing Lua removes its automatic scope in the running module");
-            File.WriteAllText(Path.Combine(lua, "601220.lua"), "");
+            File.WriteAllText(target, "");
+            Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "adding a target back re-enables the existing module");
+            var changedSignature = (metadata.SendSignature.StartsWith("00") ? "01" : "00") + metadata.SendSignature[2..];
+            EditTracker(validTracker.Replace(metadata.SendSignature, changedSignature));
+            Wait(() => service.State == "restart-required:steamclient-changed" && Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0", "corrected hook metadata for the same DLL hash disables already-installed hooks until restart");
+            EditTracker(validTracker);
             Stop(process);
             process = null;
             process = Start(unsignedOffset.Beta);
@@ -125,7 +184,7 @@ static class FamilyModuleTests
             check(Observation().GetValueOrDefault("selected") == "1", "expired FST heartbeat disables filtering");
             Stop(process);
             process = null;
-            process = Start(unsignedOffset.Stable, foreignHook: true);
+            process = Start(unsignedOffset.Stable, "foreign");
             Wait(() => service.State == "unsupported:hook-validation-failed", "unknown hook owner disables module instead of overwriting another hook");
             check(Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0", "rejected hook validation forwards the original game messages");
             Stop(process);
@@ -134,12 +193,33 @@ static class FamilyModuleTests
             Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "known loader hooks work again in a fresh process");
             var dll = process.Modules.Cast<ProcessModule>().Single(m => m.ModuleName == "FstFamilyFix.dll").FileName;
             var changedPayload = File.ReadAllBytes(dll).Concat(new byte[] { 1 }).ToArray();
+            // Older versions used the untrimmed path in their heartbeat key.
+            var legacyKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((steam + Path.DirectorySeparatorChar).ToUpperInvariant())))[..16];
+            var legacyControl = Path.Combine(data, "family-module", legacyKey, "control.txt");
+            FamilyModuleControl.WriteAtomic(legacyControl, FamilyModuleControl.ReadShared(originalControl));
             var upgraded = new FamilyModuleService(settings, data, changedPayload);
             upgraded.Tick();
             check(upgraded.State == "restart-required:module-updated", "updated module requests Steam restart instead of injecting two versions");
+            check(FamilyModuleControl.ReadShared(originalControl).Split('\n').Contains("enabled=0") && FamilyModuleControl.ReadShared(legacyControl).Split('\n').Contains("enabled=0"),
+                "module upgrade immediately revokes both current and legacy heartbeats");
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && (Observation().GetValueOrDefault("selected") != "1" || Observation().GetValueOrDefault("cleared") != "0"))
+            {
+                upgraded.Tick();
+                Thread.Sleep(250);
+            }
             upgraded.Tick();
-            check(upgraded.State == "restart-required:module-updated", "module upgrade warning persists until the process restarts");
+            check(upgraded.State == "restart-required:module-updated" && Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0",
+                "the obsolete DLL forwards unmodified messages while the restart warning persists");
             upgraded.Stop();
+            Stop(process);
+            process = null;
+            process = Start(unsignedOffset.Stable, "storage-stress");
+            Wait(() => service.State == "active" && Observation().GetValueOrDefault("selected") == "0", "the module processes outgoing packets before reaching its retention limit");
+            Wait(() => service.State == "restart-required:send-buffer-limit" && Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0",
+                "the retention limit safely disables both hooks and reports a specific restart reason", 30);
+            check(SettingsForm.SteamDetailStatus("", false, true, service.State) == Localization.T("Family module reached its memory limit. Restart Steam to enable it again."),
+                "the memory-limit warning remains visible when Steam updates are blocked");
         }
         finally { service.Stop(); if (process != null) Stop(process); }
         File.WriteAllText(cache, "[0x1]\nname=\"BBuildAndAsyncSendFrame\"\nrva=\"0x123\"\nsig=\"?? ?? ?? ?? ??\"\n");

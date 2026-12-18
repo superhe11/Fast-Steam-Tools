@@ -1,10 +1,12 @@
 #include "Filter.h"
+#include "HookGuard.h"
 #include <windows.h>
 #include <detours.h>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <random>
+#include <memory>
 using namespace FamilyFix;
 namespace {
 int passed = 0;
@@ -37,8 +39,129 @@ void Detach(Fn& original,Fn hook) {
     Check(DetourDetach(reinterpret_cast<PVOID*>(&original),reinterpret_cast<PVOID>(hook))==0,"hook detaches");
     Check(DetourTransactionCommit()==0,"hook detach commits");
 }
+struct HeapFixture {
+    HANDLE start, ready, release;
+    bool locked = false;
+};
+DWORD WINAPI HoldHeap(void* argument) {
+    auto& fixture = *static_cast<HeapFixture*>(argument);
+    if (WaitForSingleObject(fixture.start,5000) != WAIT_OBJECT_0) return 1;
+    fixture.locked = HeapLock(GetProcessHeap()) != FALSE;
+    SetEvent(fixture.ready);
+    const DWORD released = WaitForSingleObject(fixture.release,10000);
+    if (fixture.locked) HeapUnlock(GetProcessHeap());
+    return released == WAIT_OBJECT_0 ? 0 : 1;
 }
-int main() { try {
+DWORD WINAPI WaitForRelease(void* argument) {
+    return WaitForSingleObject(static_cast<HANDLE>(argument),10000) == WAIT_OBJECT_0 ? 0 : 1;
+}
+void CheckTransactionWithLockedHeap(bool commit) {
+    using Handle = std::unique_ptr<void,decltype(&CloseHandle)>;
+    Handle start(CreateEventW(nullptr,TRUE,FALSE,nullptr),CloseHandle);
+    Handle ready(CreateEventW(nullptr,TRUE,FALSE,nullptr),CloseHandle);
+    Handle release(CreateEventW(nullptr,TRUE,FALSE,nullptr),CloseHandle);
+    Check(start && ready && release,"test synchronization events created");
+    HeapFixture fixture{start.get(),ready.get(),release.get()};
+    Handle holder(CreateThread(nullptr,0,HoldHeap,&fixture,0,nullptr),CloseHandle);
+    Handle another(CreateThread(nullptr,0,WaitForRelease,release.get(),0,nullptr),CloseHandle);
+    auto finishThreads = [&] {
+        SetEvent(start.get());
+        SetEvent(release.get());
+        bool resumed = true;
+        for (auto handle : {holder.get(),another.get()}) {
+            if (!handle) continue;
+            if (WaitForSingleObject(handle,2000)!=WAIT_OBJECT_0) {
+                resumed = false;
+                ResumeThread(handle); // Test-owned threads only, for cleanup on failure.
+                if (WaitForSingleObject(handle,5000)!=WAIT_OBJECT_0) TerminateProcess(GetCurrentProcess(),1);
+            }
+            DWORD code = 1;
+            if (!GetExitCodeThread(handle,&code) || code!=0) resumed = false;
+        }
+        return resumed;
+    };
+    if (!holder || !another) {
+        finishThreads();
+        Check(false,"test threads created");
+    }
+    family=Target; fCalls=0;
+    const LONG begin = DetourTransactionBegin();
+    const LONG attach = begin == NO_ERROR ? DetourAttach(reinterpret_cast<PVOID*>(&family),reinterpret_cast<PVOID>(Family)) : begin;
+    if (attach != NO_ERROR) {
+        DetourTransactionAbort();
+        finishThreads();
+        Check(false,"heap-lock transaction prepares trampoline");
+    }
+    SetEvent(start.get());
+    // No CRT allocation or logging until the suspended heap owner is resumed.
+    // The test runner has a hard timeout in case a regression deadlocks here.
+    const bool locked = WaitForSingleObject(ready.get(),5000)==WAIT_OBJECT_0 && fixture.locked;
+    LONG first = ERROR_INVALID_OPERATION, second = ERROR_INVALID_OPERATION;
+    LONG failure = NO_ERROR;
+    if (locked) {
+        first = DetourUpdateThread(holder.get());
+        if (first == NO_ERROR) second = DetourUpdateThread(another.get());
+        if (!commit && second == NO_ERROR) failure = DetourUpdateThread(nullptr);
+    }
+    const LONG result = commit && first == NO_ERROR && second == NO_ERROR ? DetourTransactionCommit() : DetourTransactionAbort();
+    const bool bothResumed = finishThreads();
+    Check(locked && first==NO_ERROR && second==NO_ERROR,"Detours enrolls both threads without allocating from the locked process heap");
+    Check(commit || failure!=NO_ERROR,"transaction failure is detected after both threads are suspended");
+    Check(result==NO_ERROR && bothResumed,"transaction finishes and resumes both suspended threads");
+    volatile Fn call=Target;
+    Check(call(10)==17 && fCalls==(commit ? 1 : 0),"transaction commit installs or abort restores the original function");
+    if (commit) Detach(family,Family);
+}
+void CheckIndependentTransaction(const wchar_t* dllPath) {
+    auto library = LoadLibraryW(dllPath);
+    Check(library != nullptr,"second independent Detours library loads");
+    auto prepare = reinterpret_cast<LONG(*)(void*)>(GetProcAddress(library,"PrepareIndependentHook"));
+    auto commit = reinterpret_cast<LONG(*)()>(GetProcAddress(library,"CommitIndependentHook"));
+    auto remove = reinterpret_cast<LONG(*)()>(GetProcAddress(library,"RemoveIndependentHook"));
+    auto calls = reinterpret_cast<int(*)()>(GetProcAddress(library,"IndependentCalls"));
+    Check(prepare && commit && remove && calls,"independent transaction exports available");
+    auto entry = reinterpret_cast<uint8_t*>(Target);
+    HookEntry guard;
+    guard.entry = entry;
+    family = Target;
+    auto pointer = reinterpret_cast<PVOID*>(&family);
+    Check(!guard.observed.Read(entry,64).empty(),"snapshot records the original hook entry");
+    using Handle = std::unique_ptr<void,decltype(&CloseHandle)>;
+    Handle release(CreateEventW(nullptr,TRUE,FALSE,nullptr),CloseHandle);
+    Check(release != nullptr,"race-test synchronization event created");
+    Handle suspended(CreateThread(nullptr,0,WaitForRelease,release.get(),0,nullptr),CloseHandle);
+    Check(suspended != nullptr,"race-test thread created");
+    Check(DetourTransactionBegin()==NO_ERROR && guard.Prepare(pointer,reinterpret_cast<PVOID>(Family)),"FST prepares its transaction against the original entry");
+    Check(prepare(entry)==NO_ERROR && commit()==NO_ERROR,"another Detours instance commits while FST is prepared");
+    const LONG enrolled = DetourUpdateThread(suspended.get());
+    const bool ready = guard.Ready(pointer);
+    const LONG aborted = DetourTransactionAbort();
+    SetEvent(release.get());
+    const bool resumed = WaitForSingleObject(suspended.get(),5000)==WAIT_OBJECT_0;
+    Check(enrolled==NO_ERROR && !ready,"precommit guard rejects changed entry bytes after suspension");
+    Check(aborted==NO_ERROR && resumed,"FST aborts its stale transaction and resumes the thread");
+    volatile Fn call = Target;
+    Check(call(10)==17 && calls()==1,"aborting preserves the independent hook");
+    Check(remove()==NO_ERROR,"independent hook removed before testing the reverse order");
+
+    // The other library can also prepare first and commit later. Its code is not
+    // ours to change. In that case the stored installed-chain snapshot must fail.
+    Check(prepare(entry)==NO_ERROR,"independent library prepares its own transaction first");
+    guard = HookEntry{};
+    guard.entry = entry;
+    family = Target;
+    Check(!guard.observed.Read(entry,64).empty(),"FST records the entry before preparing");
+    Check(DetourTransactionBegin()==NO_ERROR && guard.Prepare(pointer,reinterpret_cast<PVOID>(Family)) && guard.Ready(pointer),"FST validates its prepared transaction");
+    Check(DetourTransactionCommit()==NO_ERROR,"FST commits before the independent library");
+    HookSnapshot installed;
+    Check(guard.RecordInstalled(installed) && installed.Unchanged(),"FST records its committed hook chain");
+    Check(commit()==NO_ERROR && !installed.Unchanged(),"late independent commit is detected by installed-chain validation");
+    Check(call(10)==17 && calls()==1,"the independent hook remains callable after the late commit");
+    Check(remove()==NO_ERROR,"independent late hook removed");
+    FreeLibrary(library);
+}
+}
+int wmain(int argc,wchar_t** argv) { try {
     Targets targets{601220,4348910};
     for(unsigned msg : {742u,5410u}) {
         auto other=Cat(Game(440),Cat(Game(480),Game(uint64_t(601220)|(1ull<<32))));
@@ -93,5 +216,9 @@ int main() { try {
         else { Detach(bst,Bst); Detach(family,Family); }
         Check(call(10)==17,"original restored after chained hooks removed");
     }
+    CheckTransactionWithLockedHeap(true);
+    CheckTransactionWithLockedHeap(false);
+    if (argc != 2) throw std::runtime_error("Missing independent Detours test library");
+    CheckIndependentTransaction(argv[1]);
     std::cout<<passed<<" native checks passed\n"; return 0;
 } catch(const std::exception& e) { std::cerr<<"FAIL "<<e.what()<<'\n'; return 1; } }

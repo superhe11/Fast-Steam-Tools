@@ -245,6 +245,8 @@
     "Family module: waiting for Steam traffic": "Family module: waiting for Steam traffic",
     "Family module does not support this Steam build. See logs.": "Family module does not support this Steam build. See logs.",
     "Restart Steam to load the updated family module.": "Restart Steam to load the updated family module.",
+    "Family module reached its memory limit. Restart Steam to enable it again.": "Family module reached its memory limit. Restart Steam to enable it again.",
+    "Steam compatibility changed. Restart Steam to enable the family module again.": "Steam compatibility changed. Restart Steam to enable the family module again.",
     "Family module failed. See logs and restart Steam.": "Family module failed. See logs and restart Steam.",
     "Family module is missing from this FST build.": "Family module is missing from this FST build."
   },

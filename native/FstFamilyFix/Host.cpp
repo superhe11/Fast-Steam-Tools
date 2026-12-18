@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstring>
+#include <cwchar>
 using FamilyFix::Bytes;
 void Var(Bytes& b,uint64_t n) { do { auto v=uint8_t(n&127); n>>=7; b.push_back(v|(n?128:0)); } while(n); }
 Bytes Cat(Bytes a,const Bytes& b) { a.insert(a.end(),b.begin(),b.end()); return a; }
@@ -18,12 +19,17 @@ int wmain(int argc,wchar_t** argv) {
     auto recv=reinterpret_cast<void*(*)(void*,void*)>(GetProcAddress(engine,"MockReceive"));
     auto selectedCount=reinterpret_cast<int(*)()>(GetProcAddress(engine,"SelectedCount"));
     auto otherCount=reinterpret_cast<int(*)()>(GetProcAddress(engine,"OtherCount"));
-    if(argc>3) bst=LoadLibraryW(L"OtherHook.dll");
+    const bool foreignHook=argc>3 && wcscmp(argv[3],L"foreign")==0;
+    const bool storageStress=argc>3 && wcscmp(argv[3],L"storage-stress")==0;
+    if(foreignHook) bst=LoadLibraryW(L"OtherHook.dll");
     auto install=reinterpret_cast<void(*)(void*,void*)>(GetProcAddress(bst,"InstallMockHooks"));
     install(reinterpret_cast<void*>(send),reinterpret_cast<void*>(recv));
     unsigned offset=argc>2 ? unsigned(_wtoi(argv[2])) : 8;
     for(unsigned iteration=0;iteration<120;++iteration) {
-        auto outgoing=Frame(742,Cat(Game(601220),Game(440)));
+        auto body=Cat(Game(601220),Game(440));
+        // A large unknown field exercises retained-buffer exhaustion without changing either game.
+        if(storageStress) body=Cat(body,L(30,Bytes(512*1024)));
+        auto outgoing=Frame(742,body);
         send(nullptr,2,outgoing.data(),uint32_t(outgoing.size()));
         auto one=L(2,Cat(Cat(V(1,601220),V(2,1)),L(3,V(1,123))));
         auto two=L(2,Cat(V(1,440),V(2,1)));
