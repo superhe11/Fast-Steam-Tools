@@ -34,16 +34,13 @@ static class LoaderTransactionTests
             var backup = Path.Combine(root, "transaction-backup-" + readOnly);
             if (readOnly)
                 File.SetAttributes(config, FileAttributes.ReadOnly);
-            var failed = false;
             try
             {
-                LuaLoader.Install(newArchive, steam, state, Hash(newArchive), configureFamily: true, backupRoot: backup);
+                LuaLoader.Install(newArchive, steam, state, Hash(newArchive), backupRoot: backup);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { failed = true; }
             finally { if (readOnly) File.SetAttributes(config, FileAttributes.Normal); }
-            check(failed, "configuration failure interrupts loader installation: " + readOnly);
-            check(LuaLoader.Files.All(name => File.ReadAllText(Path.Combine(steam, name)) == "MZ" + new string('a', 100)) && File.ReadAllBytes(state).SequenceEqual(stateBytes) && File.ReadAllBytes(config).SequenceEqual(configBytes), "configuration failure restores every DLL, state and original config: " + readOnly);
-            check(!Directory.EnumerateFiles(steam, "*.fst-*").Any(), "successful rollback leaves no replacement or temporary files: " + readOnly);
+            check(LuaLoader.Files.All(name => File.ReadAllText(Path.Combine(steam, name)) == "MZ" + new string('b', 100)) && File.ReadAllBytes(config).SequenceEqual(configBytes), "stock loader upgrade leaves all BST configuration byte-identical, including read-only config: " + readOnly);
+            check(File.ReadAllBytes(Directory.GetFiles(backup, "loader-state.json", SearchOption.AllDirectories).Single()).SequenceEqual(stateBytes), "stock loader upgrade backs up the old managed state");
         }
         var fresh = Path.Combine(root, "transaction-state-failure");
         Directory.CreateDirectory(fresh);
@@ -52,9 +49,32 @@ static class LoaderTransactionTests
         Directory.CreateDirectory(stateDirectory);
         try
         {
-            LuaLoader.Install(newArchive, fresh, stateDirectory, Hash(newArchive), configureFamily: true);
+            LuaLoader.Install(newArchive, fresh, stateDirectory, Hash(newArchive));
             throw new Exception("Expected state failure");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { check(LuaLoader.Files.All(name => !File.Exists(Path.Combine(fresh, name))) && !File.Exists(Path.Combine(fresh, "opensteamtool.toml")), "state-write failure rolls back a fresh installation completely"); }
+        if (OperatingSystem.IsWindows())
+        {
+            var steam = Path.Combine(root, "transaction-upgrade-state-failure");
+            Directory.CreateDirectory(steam);
+            File.WriteAllText(Path.Combine(steam, "steam.exe"), "");
+            var state = Path.Combine(steam, "state.json");
+            LuaLoader.Install(oldArchive, steam, state, Hash(oldArchive), "old-family-version");
+            var original = File.ReadAllBytes(state);
+            File.SetAttributes(state, FileAttributes.ReadOnly);
+            try
+            {
+                try
+                {
+                    LuaLoader.Install(newArchive, steam, state, Hash(newArchive));
+                    throw new Exception("Expected read-only state failure");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    check(LuaLoader.Files.All(name => File.ReadAllText(Path.Combine(steam, name)) == "MZ" + new string('a', 100)) && File.ReadAllBytes(state).SequenceEqual(original), "state-write failure restores old DLLs and state during a loader upgrade");
+                }
+            }
+            finally { File.SetAttributes(state, FileAttributes.Normal); }
+        }
     }
 }

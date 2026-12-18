@@ -1,6 +1,6 @@
 # Fast Steam Tools
 
-Windows includes an experimental compatibility mode for Lua-added games that overlap with the Steam family library. You can disable it in FST settings; restart Steam after changing the setting.
+Windows includes an experimental family compatibility module for Lua-added games, managed separately from BetterSteamTools and its automatic updates. Keep FST running to use it; you can disable it in FST settings.
 
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 
@@ -92,7 +92,7 @@ sudo dnf remove fast-steam-tools
 
 ## Build from source
 
-Requires .NET 9 SDK. From the repository root:
+Requires .NET 9 SDK; Windows builds also require CMake, Git and Visual Studio C++ x64 tools. From the repository root:
 
 ```powershell
 # Windows

@@ -239,9 +239,13 @@ LuaLoader.Install(v1, migrationSteam, migrationState, Sha(v1), LuaLoader.Version
 var oldState = JsonSerializer.Deserialize<LoaderState>(File.ReadAllText(migrationState))!;
 File.WriteAllText(migrationState, JsonSerializer.Serialize(oldState with { Source = null }));
 Check(LuaLoader.NeedsInstall(migrationSteam, migrationState), "legacy loader source scheduled for migration even with equal version");
+File.WriteAllText(migrationState, JsonSerializer.Serialize(oldState with { Source = "FST/BetterSteamTools-family", Version = "fst-family-5feba0f.1" }));
+Check(LuaLoader.NeedsInstall(migrationSteam, migrationState), "FST's former custom family build migrates back to stock BST");
 Check(LuaLoader.Install(v2, migrationSteam, migrationState, Sha(v2), LuaLoader.Version).Length == 3 && JsonSerializer.Deserialize<LoaderState>(File.ReadAllText(migrationState))!.Source == LuaLoader.Source, "migration replaces only owned DLLs and records BetterSteamTools source");
 Check(!LuaLoader.NeedsInstall(migrationSteam, migrationState), "current BetterSteamTools source and version are not reinstalled");
 Check(LuaLoader.DefaultLuaDirectories(migrationSteam).SequenceEqual([Path.Combine(migrationSteam, "config", "stplug-in")]), "BetterSteamTools built-in Lua directory detected without config");
+File.AppendAllText(Path.Combine(migrationSteam, "OpenSteamTool.dll"), "updated by BST");
+Check(!LuaLoader.NeedsInstall(migrationSteam, migrationState), "BST self-update is not replaced with the older bootstrap archive");
 File.WriteAllText(Path.Combine(upgradeSteam, "dwmapi.dll"), "MZ user build");
 var v3 = LoaderZip("loader-v3", 'c');
 var upgraded = LuaLoader.Install(v3, upgradeSteam, upgradeState, Sha(v3), "3.0");
@@ -381,14 +385,14 @@ try
 {
     await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState, new HttpClient(new FakeHandler(request =>
     {
-        Check(request.RequestUri!.ToString() == LuaLoader.ArchiveUrl, "experimental loader downloaded from the pinned FST release");
+        Check(request.RequestUri!.ToString() == LuaLoader.ArchiveUrl, "stock loader downloaded from the pinned upstream release");
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>login</html>") };
     })));
     throw new Exception("Expected loader checksum failure");
 }
 catch (InvalidDataException) { Check(LuaLoader.Markers.All(m => !File.Exists(Path.Combine(loaderSteam, m))), "failed loader download writes no DLLs"); }
 Check(!Directory.EnumerateFiles(Path.Combine(testRoot, "loader-temp"), "*.zip").Any(), "loader download leaves no temporary archive");
-FamilySharingConfigTests.Run(testRoot, Check);
+FamilyModuleTests.Run(testRoot, Check);
 LoaderTransactionTests.Run(testRoot, Check);
 var loaderArchiveIndex = Array.IndexOf(args, "--loader-archive");
 if (loaderArchiveIndex >= 0)
@@ -396,8 +400,7 @@ if (loaderArchiveIndex >= 0)
     var packageBytes = File.ReadAllBytes(args[loaderArchiveIndex + 1]);
     var downloaded = await LuaLoader.DownloadAndInstallAsync(loaderSteam, Path.Combine(testRoot, "loader-temp"), loaderState,
         new HttpClient(new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(packageBytes) })));
-    Check(downloaded.Length == 3 && LuaLoader.IsManagedFamilyLoader(loaderSteam, loaderState) && FamilySharingConfig.Enabled(loaderSteam), "actual release archive downloads, verifies, installs and enables the Lua scope in a sandbox");
-    Check(File.Exists(Path.Combine(testRoot, "loader-temp", "loader-licenses", "BetterSteamTools-GPL-3.0.txt")), "downloaded archive supplies its license");
+    Check(downloaded.Length == 3 && !LuaLoader.NeedsInstall(loaderSteam, loaderState) && !File.Exists(Path.Combine(loaderSteam, "opensteamtool.toml")), "actual upstream archive downloads, verifies and installs without editing BST configuration");
 }
 var otherLoader = Path.Combine(testRoot, "other-loader");
 Directory.CreateDirectory(otherLoader);

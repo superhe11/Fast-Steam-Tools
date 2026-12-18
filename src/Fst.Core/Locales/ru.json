@@ -241,8 +241,12 @@
     "A new version is available. Open the release page to download it.": "Доступна новая версия. Скачайте её на странице релиза.",
     "Download": "Скачать",
     "Experimental family compatibility": "Экспериментальная совместимость с семейной библиотекой",
-    "Restart Steam after changing family compatibility.": "Перезапустите Steam после изменения совместимости с семейной библиотекой.",
-    "The FST family-compatible loader is not installed.": "Загрузчик FST с поддержкой семейной совместимости не установлен."
+    "Family module active": "Семейный модуль активен",
+    "Family module: waiting for Steam traffic": "Семейный модуль ожидает данные Steam",
+    "Family module does not support this Steam build. See logs.": "Семейный модуль не поддерживает эту сборку Steam. См. логи.",
+    "Restart Steam to load the updated family module.": "Перезапустите Steam для обновления семейного модуля.",
+    "Family module failed. See logs and restart Steam.": "Ошибка семейного модуля. См. логи и перезапустите Steam.",
+    "Family module is missing from this FST build.": "В этой сборке FST отсутствует семейный модуль."
   },
   "store": {
     "Connect Ryuu": "Подключить Ryuu",

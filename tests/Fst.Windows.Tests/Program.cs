@@ -6,6 +6,8 @@ var root = Path.Combine(Path.GetTempPath(), "fst-windows-test-" + Guid.NewGuid()
 Directory.CreateDirectory(root);
 var passed = 0;
 void Check(bool success, string message) { if (!success) throw new Exception(message); Console.WriteLine("PASS " + message); passed++; }
+var familyHostIndex = Array.IndexOf(args, "--family-host");
+if (familyHostIndex >= 0) FamilyModuleTests.Run(root, args[familyHostIndex + 1], Check);
 NewsUiTests.Run(root, Check);
 File.WriteAllText(Path.Combine(root, "steam.exe"), "");
 File.WriteAllText(Path.Combine(root, "OpenSteamTool.dll"), "test placeholder");

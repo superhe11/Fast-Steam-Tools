@@ -2,4 +2,11 @@
   <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net9.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>FST</AssemblyName><RootNamespace>Fst.App</RootNamespace><ApplicationManifest>app.manifest</ApplicationManifest></PropertyGroup>
   <PropertyGroup><ApplicationIcon>Assets/fst.ico</ApplicationIcon></PropertyGroup>
   <ItemGroup><ProjectReference Include="../Fst.Core/Fst.Core.csproj"/><EmbeddedResource Include="StoreScript.js" /><EmbeddedResource Include="Assets/fst.ico" /><EmbeddedResource Include="Finish-Uninstall.ps1" /></ItemGroup>
+  <ItemGroup Condition="Exists('../../packages/family-module/FstFamilyFix.dll')">
+    <EmbeddedResource Include="../../packages/family-module/FstFamilyFix.dll" LogicalName="Fst.App.FstFamilyFix.dll" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../../native/FstFamilyFix/Detours-LICENSE.txt" LogicalName="Fst.App.Detours-LICENSE.txt" /></ItemGroup>
+  <Target Name="RequireFamilyModule" BeforeTargets="PrepareForPublish" Condition="!Exists('../../packages/family-module/FstFamilyFix.dll')">
+    <Error Text="Build the family module with tools/Build-FamilyModule.ps1 before publishing Windows FST." />
+  </Target>
 </Project>

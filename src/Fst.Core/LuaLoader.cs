@@ -18,10 +18,10 @@ public static class LuaLoader
     public static readonly string[] Markers = ["OpenSteamTool.dll", "xinput1_4.dll", "dwmapi.dll", "hid.dll"];
     public const string MissingMessage = "No Lua loader was found in the Steam folder, so Steam cannot see added games. Install BetterSteamTools (dwmapi.dll, xinput1_4.dll and OpenSteamTool.dll next to steam.exe) or select the correct Steam folder in Folders.";
     public const string UnsupportedMessage = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.";
-    public const string Source = "FST/BetterSteamTools-family";
-    public const string Version = "fst-family-5feba0f.1";
-    public const string ArchiveUrl = "https://github.com/user-attachments/files/35944315/OpenSteamTool.zip";
-    public const string ArchiveSha256 = "495B79558C5AED423531653769D54C45825BE972D674757AC0D68249CBEB86E1";
+    public const string Source = "madoiscool/BetterSteamTools";
+    public const string Version = "1.1.1";
+    public const string ArchiveUrl = "https://github.com/madoiscool/BetterSteamTools/releases/download/v1.1.1/OpenSteamTool-v1.1.1-Release.zip";
+    public const string ArchiveSha256 = "E18024239B0C8266CD7B1FEBAF7B4D85C2E0AF2B0F39E0361B914AD11B798CA2";
     public static readonly string[] Files = ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"];
     // BetterSteamTools hooks Steam through signatures (pattern) and an IPC spec (ipc) published per steamclient64.dll/steamui.dll build.
     private static readonly (string Channel, string Component, string File)[] Components = [("pattern", "steamclient", "steamclient64.dll"), ("pattern", "steamui", "steamui.dll"), ("ipc", "steamclient", "steamclient64.dll")];
@@ -263,7 +263,6 @@ public static class LuaLoader
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
-        FamilySharingConfig.Validate(steamRoot);
         Directory.CreateDirectory(tempDirectory);
         var archive = Path.Combine(tempDirectory, "opensteamtool-" + Guid.NewGuid().ToString("N") + ".zip");
         var client = httpClient ?? new HttpClient();
@@ -285,18 +284,8 @@ public static class LuaLoader
                 if (target.Length > 16L * 1024 * 1024)
                     throw new InvalidDataException("The BetterSteamTools archive is too large.");
             }
-            using (var verified = File.OpenRead(archive))
-                if (!Convert.ToHexString(SHA256.HashData(verified)).Equals(ArchiveSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The BetterSteamTools archive checksum does not match.");
-            using (var zip = ZipFile.OpenRead(archive))
-            {
-                var notices = Path.Combine(tempDirectory, "loader-licenses");
-                Directory.CreateDirectory(notices);
-                foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("LICENSES/", StringComparison.Ordinal) && e.Name == e.FullName[9..]))
-                    entry.ExtractToFile(Path.Combine(notices, entry.Name), true);
-                zip.GetEntry("source.json")?.ExtractToFile(Path.Combine(notices, "source.json"), true);
-            }
-            return Install(archive, steamRoot, stateFile, configureFamily: true, backupRoot: Path.Combine(tempDirectory, "backups"));
+            // Install verifies the archive before reading its payload or modifying Steam.
+            return Install(archive, steamRoot, stateFile, backupRoot: Path.Combine(tempDirectory, "backups"));
         }
         finally
         {
@@ -310,13 +299,7 @@ public static class LuaLoader
         }
     }
 
-    public static bool IsManagedFamilyLoader(string steamRoot, string stateFile)
-    {
-        var state = ReadState(stateFile);
-        return state is { Source: Source, Version: Version } && !ForeignLoader(steamRoot, state) && Files.All(name => Owned(state, Path.Combine(steamRoot, name)));
-    }
-
-    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version, bool configureFamily = false, string? backupRoot = null)
+    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version, string? backupRoot = null)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
@@ -342,15 +325,11 @@ public static class LuaLoader
         var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var changes = new List<(string Path, string? Old)>();
         var oldState = File.Exists(stateFile) ? File.ReadAllBytes(stateFile) : null;
-        var configPath = Path.Combine(steamRoot, "opensteamtool.toml");
-        var oldConfig = configureFamily && File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
-        if (configureFamily)
-            FamilySharingConfig.Validate(steamRoot);
-        if (configureFamily && NeedsInstall(steamRoot, stateFile) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
+        if (backupRoot != null && NeedsInstall(steamRoot, stateFile) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
         {
-            backupRoot = Path.Combine(backupRoot ?? Path.GetDirectoryName(Path.GetFullPath(stateFile))!, "loader-" + Guid.NewGuid().ToString("N"));
+            backupRoot = Path.Combine(backupRoot, "loader-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(backupRoot);
-            foreach (var name in Files.Append("opensteamtool.toml"))
+            foreach (var name in Files)
                 if (File.Exists(Path.Combine(steamRoot, name)))
                     File.Copy(Path.Combine(steamRoot, name), Path.Combine(backupRoot, name));
             if (oldState != null)
@@ -390,8 +369,6 @@ public static class LuaLoader
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(stateFile))!);
                 WriteAtomic(stateFile, System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new LoaderState(version, owned, Source))));
             }
-            if (configureFamily && IsManagedFamilyLoader(steamRoot, stateFile))
-                FamilySharingConfig.EnsureDefaults(steamRoot, backupRoot ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(stateFile))!, "backups"));
         }
         catch (Exception failure)
         {
@@ -410,12 +387,6 @@ public static class LuaLoader
                 RestoreOriginal(stateFile, oldState);
             }
             catch (Exception error) { errors.Add(error); }
-            if (configureFamily)
-                try
-                {
-                    RestoreOriginal(configPath, oldConfig);
-                }
-                catch (Exception error) { errors.Add(error); }
             if (errors.Count > 0)
                 throw new IncompleteInstallRollbackException(backupRoot ?? steamRoot, new AggregateException(new[] { failure }.Concat(errors)));
             throw;

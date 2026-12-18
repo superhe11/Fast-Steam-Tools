@@ -22,6 +22,8 @@ fi
     printf '\n===== %s =====\n\n' "${license##*/}"
     cat "$license"
   done
+  printf '\n===== Microsoft Detours (Windows family module) =====\n\n'
+  cat native/FstFamilyFix/Detours-LICENSE.txt
 } > "$assets/THIRD-PARTY-NOTICES.txt"
 (cd "$assets"; sha256sum FST-Setup.exe PKGBUILD SHA256SUMS-linux.txt THIRD-PARTY-NOTICES.txt "$rpm" \
   "fst-$version-linux-x86_64.tar.gz" "fast-steam-tools-bin-$version-1-x86_64.pkg.tar.zst" > SHA256SUMS.txt

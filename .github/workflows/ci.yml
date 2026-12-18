@@ -65,7 +65,10 @@ jobs:
 
       - name: Windows loader integration checks
         if: matrix.os == 'windows-latest'
-        run: dotnet run --project tests/Fst.Windows.Tests/Fst.Windows.Tests.csproj -c Release
+        shell: pwsh
+        run: |
+          ./tools/Build-FamilyModule.ps1
+          dotnet run --project tests/Fst.Windows.Tests/Fst.Windows.Tests.csproj -c Release -- --family-host packages/family-native/host/Release/steam.exe
 
   windows:
     name: Build Windows installer

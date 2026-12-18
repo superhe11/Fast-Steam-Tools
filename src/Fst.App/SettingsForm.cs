@@ -12,14 +12,16 @@ internal sealed class SettingsForm : FstWindow
     private string steamNote = "";
     private readonly FstCheckBox familyMode;
     private bool refreshingFamilyMode;
+    private readonly FamilyModuleService? familyModule;
     private readonly AppNewsService? news;
     private readonly FstButton? newsButton;
     private readonly Panel? mainNews, homeContent;
     private readonly Action? openNews;
     private string? mainNewsKey;
-    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null) : base("Fast Steam Tools", new Size(660, news is null ? 572 : 622))
+    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null, FamilyModuleService? familyModule = null) : base("Fast Steam Tools", new Size(660, news is null ? 572 : 622))
     {
         this.settings = settings;
+        this.familyModule = familyModule;
         this.injector = injector;
         this.session = session;
         this.news = news;
@@ -105,14 +107,13 @@ internal sealed class SettingsForm : FstWindow
         {
             if (refreshingFamilyMode)
                 return;
+            var previous = settings.FamilyCompatibilityEnabled;
             try
             {
-                if (!LuaLoader.IsManagedFamilyLoader(settings.SteamRoot, JobService.LoaderStateFile))
-                    throw new InvalidOperationException("The FST family-compatible loader is not installed.");
-                FamilySharingConfig.SetEnabled(settings.SteamRoot, Path.Combine(Settings.DataRoot, "backups"), familyMode.Checked);
-                steamNote = L.T("Restart Steam after changing family compatibility.");
+                settings.FamilyCompatibilityEnabled = familyMode.Checked;
+                settings.Save();
             }
-            catch (Exception e) { steamNote = L.T(e.Message); }
+            catch (Exception e) { settings.FamilyCompatibilityEnabled = previous; steamNote = L.T(e.Message); }
             RefreshStatus();
         };
         startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch { UiTheme.SetText(steamDetail, "Could not change startup settings."); } };
@@ -152,8 +153,8 @@ internal sealed class SettingsForm : FstWindow
         refreshingFamilyMode = true;
         try
         {
-            familyMode.Enabled = LuaLoader.IsManagedFamilyLoader(settings.SteamRoot, JobService.LoaderStateFile);
-            familyMode.Checked = familyMode.Enabled && FamilySharingConfig.Enabled(settings.SteamRoot);
+            familyMode.Enabled = familyModule?.Available ?? false;
+            familyMode.Checked = settings.FamilyCompatibilityEnabled;
         }
         catch (Exception e) { familyMode.Enabled = false; steamNote = L.T(e.Message); }
         finally { refreshingFamilyMode = false; }
@@ -179,8 +180,26 @@ internal sealed class SettingsForm : FstWindow
         UiTheme.SetText(steamAction, blocked ? "Allow updates" : "Roll back Steam");
         restartButton.Top = showAction ? 12 : 32;
         restartButton.Height = showAction ? 36 : 38;
-        UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : "");
+        UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : FamilyModuleStatus());
         steamTitle.Top = steamDetail.Text.Length > 0 ? 16 : (104 - steamTitle.Height) / 2;
+    }
+
+    private string FamilyModuleStatus()
+    {
+        var state = familyModule?.State;
+        if (state == "active")
+            return L.T("Family module active");
+        if (state == "waiting-packets")
+            return L.T("Family module: waiting for Steam traffic");
+        if (state?.StartsWith("unsupported:") == true)
+            return L.T("Family module does not support this Steam build. See logs.");
+        if (state?.StartsWith("restart-required:") == true)
+            return L.T("Restart Steam to load the updated family module.");
+        if (state?.StartsWith("error:") == true)
+            return L.T("Family module failed. See logs and restart Steam.");
+        if (state?.StartsWith("unavailable:") == true)
+            return L.T("Family module is missing from this FST build.");
+        return "";
     }
 
     private void RefreshMainNews()

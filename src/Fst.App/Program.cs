@@ -285,6 +285,7 @@ internal static class Startup
 
 internal sealed class TrayContext : ApplicationContext
 {
+    private readonly FamilyModuleService familyModule;
     private readonly NotifyIcon tray;
     private readonly CancellationTokenSource cancellation = new();
     private readonly CdpInjector injector;
@@ -303,6 +304,8 @@ internal sealed class TrayContext : ApplicationContext
     public TrayContext(Settings settings, string? ryuuConfig, bool showWindow = false)
     {
         this.settings = settings;
+        familyModule = new FamilyModuleService(settings);
+        _ = Task.Run(() => familyModule.RunAsync(cancellation.Token));
         dispatcher.CreateControl();
         news = new AppNewsService(Path.Combine(Settings.DataRoot, "news.json"), "windows", typeof(Program).Assembly.GetName().Version!);
         _ = news.RunAsync(cancellation.Token);
@@ -430,7 +433,7 @@ internal sealed class TrayContext : ApplicationContext
     private void ShowSettings()
     {
         if (form is null || form.IsDisposed)
-            form = new SettingsForm(settings, injector, session, ShowConnection, news, ShowNews);
+            form = new SettingsForm(settings, injector, session, ShowConnection, news, ShowNews, familyModule);
         form.Show();
         form.Activate();
         if (batchForm is { IsDisposed: false })

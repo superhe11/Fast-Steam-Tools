@@ -241,8 +241,12 @@
     "A new version is available. Open the release page to download it.": "A new version is available. Open the release page to download it.",
     "Download": "Download",
     "Experimental family compatibility": "Experimental family compatibility",
-    "Restart Steam after changing family compatibility.": "Restart Steam after changing family compatibility.",
-    "The FST family-compatible loader is not installed.": "The FST family-compatible loader is not installed."
+    "Family module active": "Family module active",
+    "Family module: waiting for Steam traffic": "Family module: waiting for Steam traffic",
+    "Family module does not support this Steam build. See logs.": "Family module does not support this Steam build. See logs.",
+    "Restart Steam to load the updated family module.": "Restart Steam to load the updated family module.",
+    "Family module failed. See logs and restart Steam.": "Family module failed. See logs and restart Steam.",
+    "Family module is missing from this FST build.": "Family module is missing from this FST build."
   },
   "store": {
     "Connect Ryuu": "Connect Ryuu",
