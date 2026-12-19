@@ -153,9 +153,23 @@ static class FamilyModuleTests
             using (var oldStatus = new StreamReader(File.Open(statusPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
             {
                 settings.FamilyCompatibilityEnabled = false;
+                File.SetAttributes(originalControl, FileAttributes.ReadOnly);
+                try
+                {
+                    service.Tick();
+                    check(FamilyModuleControl.ReadShared(originalControl).Contains("enabled=1\n"), "an unsuccessful disable write does not mark the active heartbeat as disabled");
+                }
+                finally { File.SetAttributes(originalControl, FileAttributes.Normal); }
                 Wait(() => Observation().GetValueOrDefault("selected") == "1" && Observation().GetValueOrDefault("cleared") == "0", "disabling the feature restores normal messages without restarting Steam");
                 Wait(() => FamilyModuleControl.ReadShared(statusPath).Replace("\r\n", "\n").Contains("state=disabled\n"), "native status can replace a document with a shared handle still open");
                 check(oldStatus.ReadToEnd().Replace("\r\n", "\n").Contains("state=active\n"), "the native status reader retains the previous complete snapshot");
+                check(FamilyModuleControl.ReadShared(originalControl).Contains("enabled=0\n"), "failed disable write is retried successfully on the next tick");
+                File.SetLastWriteTimeUtc(originalControl, DateTime.UtcNow.AddSeconds(-5));
+                var disabledStamp = File.GetLastWriteTimeUtc(originalControl);
+                for (var i = 0; i < 5; i++)
+                    service.Tick();
+                service.Stop();
+                check(File.GetLastWriteTimeUtc(originalControl) == disabledStamp, "disabled ticks and shutdown do not rewrite a successfully disabled control file");
             }
             settings.FamilyCompatibilityEnabled = true;
             Wait(() => Observation().GetValueOrDefault("selected") == "0", "feature can be re-enabled in the same process");

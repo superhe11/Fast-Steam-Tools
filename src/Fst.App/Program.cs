@@ -385,40 +385,54 @@ internal sealed class TrayContext : ApplicationContext
         _ = Task.Run(async () => { try { await session.MaintainAsync(cancellation.Token); } catch (OperationCanceledException) { } catch { JobService.Log("Ryuu connection maintenance stopped."); } });
         JobService.Log("FST started. Source: Ryuu. Connection stored in Windows Credential Manager.");
         if (File.Exists(Path.Combine(settings.SteamRoot, "steam.exe")))
-            _ = Task.Run(async () =>
+            _ = Task.Run(() => PrepareLoaderOnStartupAsync(async () =>
             {
-                var retryRestart = false;
-                for (var attempt = 0; attempt < 3 && !cancellation.IsCancellationRequested; attempt++)
-                {
-                    var acquired = false;
-                    try
-                    {
-                        SteamControl.Begin(SteamControl.Install);
-                        acquired = true;
-                        SteamControl.RecoverLoader();
-                        if (await JobService.EnsureLoaderAsync(settings, cancellation.Token) || retryRestart)
-                            await SteamControl.RestartAsync(settings);
-                        return;
-                    }
-                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
-                    catch (Exception e)
-                    {
-                        retryRestart |= acquired;
-                        JobService.Log("Could not install BetterSteamTools: {0}", e.Message);
-                        if (attempt == 2)
-                            Notify(L.T(e.Message));
-                    }
-                    finally { if (acquired) SteamControl.End(); }
-                    try
-                    {
-                        await Task.Delay(TimeSpan.FromSeconds(15), cancellation.Token);
-                    }
-                    catch (OperationCanceledException) { return; }
-                }
-            });
+                SteamControl.RecoverLoader();
+                return await JobService.EnsureLoaderAsync(settings, cancellation.Token);
+            }, () => SteamControl.RestartAsync(settings), e => JobService.Log("Could not install BetterSteamTools: {0}", e.Message),
+                Notify, cancellation.Token));
         if (showWindow)
             ShowSettings();
     }
+
+    internal static async Task PrepareLoaderOnStartupAsync(Func<Task<bool>> prepare, Func<Task> restart,
+        Action<Exception> log, Action<string> notify, CancellationToken ct, TimeSpan? retryDelay = null)
+    {
+        var retryRestart = false;
+        for (var attempt = 0; attempt < 3 && !ct.IsCancellationRequested; attempt++)
+        {
+            var acquired = false;
+            try
+            {
+                SteamControl.Begin(SteamControl.Install);
+                acquired = true;
+                if (await prepare() || retryRestart)
+                    await restart();
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (IncompleteInstallRollbackException e)
+            {
+                log(e);
+                notify(L.F("Rollback was incomplete. Backup and diagnostics: {0}", e.BackupDirectory));
+                return;
+            }
+            catch (Exception e)
+            {
+                retryRestart |= acquired;
+                log(e);
+                if (attempt == 2)
+                    notify(L.T(e.Message));
+            }
+            finally { if (acquired) SteamControl.End(); }
+            try
+            {
+                await Task.Delay(retryDelay ?? TimeSpan.FromSeconds(15), ct);
+            }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
     internal static string NewsTrayText(int unread)
     {
         var text = unread > 0 ? L.F("FST: {0} unread messages", unread) : "Fast Steam Tools";

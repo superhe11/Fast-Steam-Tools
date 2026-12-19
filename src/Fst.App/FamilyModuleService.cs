@@ -73,7 +73,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
                 {
                     var previous = Path.Combine(directory.FullName, "control.txt");
                     if (File.Exists(previous))
-                        Publish(previous, disabled);
+                        PublishDisabled(previous, disabled);
                 }
             controlsInitialized = true;
         }
@@ -98,13 +98,13 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
         var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(steamRoot.ToUpperInvariant())))[..16];
         var control = Path.Combine(root, key, "control.txt");
         foreach (var old in controls.Keys.Where(p => !p.Equals(control, StringComparison.OrdinalIgnoreCase) && controls[p] != disabled).ToArray())
-            Publish(old, disabled);
+            PublishDisabled(old, disabled);
         if (!controls.ContainsKey(control))
-            Publish(control, disabled);
+            PublishDisabled(control, disabled);
         var targets = FamilyModuleControl.ReadTargets(settings.LuaDirectories());
         if (targets.Length == 0)
         {
-            Publish(control, disabled);
+            PublishDisabled(control, disabled);
             StateChanged("idle-no-targets");
             return;
         }
@@ -128,7 +128,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
         }
         if (metadata == FamilyModuleControl.Unsupported)
         {
-            Publish(control, disabled);
+            PublishDisabled(control, disabled);
             StateChanged("unsupported:metadata-missing");
             return;
         }
@@ -139,7 +139,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
             var candidates = processes.Where(process => string.Equals(process.MainModule?.FileName, Path.Combine(steamRoot, "steam.exe"), StringComparison.OrdinalIgnoreCase)).ToArray();
             if (candidates.Length == 0)
             {
-                Publish(control, disabled);
+                PublishDisabled(control, disabled);
                 StateChanged("waiting-steam");
                 return;
             }
@@ -148,7 +148,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
             foreach (var process in candidates)
                 if (process.Modules.Cast<ProcessModule>().Any(m => m.ModuleName.Equals("FstFamilyFix.dll", StringComparison.OrdinalIgnoreCase) && !m.FileName.Equals(expected, StringComparison.OrdinalIgnoreCase)))
                 {
-                    Publish(control, disabled);
+                    PublishDisabled(control, disabled);
                     StateChanged("restart-required:module-updated");
                     return;
                 }
@@ -180,7 +180,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
                 }
                 // Attach/start may block or fail; its worker sees a disabled file
                 // until the operation has successfully validated the loaded module.
-                Publish(control, disabled);
+                PublishDisabled(control, disabled);
                 if (DateTime.UtcNow - process.StartTime.ToUniversalTime() < TimeSpan.FromSeconds(5) || !process.Modules.Cast<ProcessModule>().Any(m => m.ModuleName.Equals("OpenSteamTool.dll", StringComparison.OrdinalIgnoreCase)))
                 {
                     blocked ??= "waiting-bst";
@@ -207,7 +207,10 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
                     blocked ??= failure;
                 }
             }
-            Publish(control, blocked == null ? metadata.SerializeTargets(session, true, targets) : disabled);
+            if (blocked == null)
+                Publish(control, metadata.SerializeTargets(session, true, targets));
+            else
+                PublishDisabled(control, disabled);
             StateChanged(blocked ?? nextState);
         }
         finally { foreach (var process in processes) process.Dispose(); }
@@ -216,6 +219,13 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
     {
         FamilyModuleControl.WriteAtomic(control, content); // Heartbeat: a stopped FST disables the worker after 15 seconds.
         controls[control] = content;
+    }
+    private void PublishDisabled(string control, string disabled)
+    {
+        // A disabled module needs no heartbeat. Record only successful writes so a
+        // transient failure is retried on the next tick.
+        if (controls.GetValueOrDefault(control) != disabled)
+            Publish(control, disabled);
     }
     private void Deploy(string path)
     {
@@ -244,7 +254,7 @@ internal sealed class FamilyModuleService(Settings settings, string? dataRoot = 
         foreach (var path in controls.Keys.ToArray())
             try
             {
-                Publish(path, disabled);
+                PublishDisabled(path, disabled);
             }
             catch (Exception e) { if (dataRoot == null) JobService.Log("Could not disable family module: {0}", e.Message); }
     }

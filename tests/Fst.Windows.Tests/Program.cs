@@ -8,6 +8,21 @@ var passed = 0;
 void Check(bool success, string message) { if (!success) throw new Exception(message); Console.WriteLine("PASS " + message); passed++; }
 var familyHostIndex = Array.IndexOf(args, "--family-host");
 if (familyHostIndex >= 0) FamilyModuleTests.Run(root, args[familyHostIndex + 1], Check);
+var startupAttempts = 0;
+var startupRestarts = 0;
+var startupWarnings = new List<string>();
+var startupBackup = Path.Combine(root, "loader-recovery");
+await TrayContext.PrepareLoaderOnStartupAsync(() =>
+{
+    startupAttempts++;
+    if (startupAttempts == 1)
+        throw new IOException("temporary download failure");
+    if (startupAttempts == 2)
+        throw new IncompleteInstallRollbackException(startupBackup, new IOException("DLL restore failed"));
+    return Task.FromResult(false);
+}, () => { startupRestarts++; return Task.CompletedTask; }, _ => { }, startupWarnings.Add, CancellationToken.None, TimeSpan.Zero);
+Check(startupAttempts == 2 && startupRestarts == 0 && startupWarnings.Count == 1 && startupWarnings[0].Contains(startupBackup) && !SteamControl.Busy,
+    "incomplete startup rollback stops retries and restart even after a previous retriable failure, reports backup and releases the Steam lock");
 NewsUiTests.Run(root, Check);
 File.WriteAllText(Path.Combine(root, "steam.exe"), "");
 File.WriteAllText(Path.Combine(root, "OpenSteamTool.dll"), "test placeholder");
