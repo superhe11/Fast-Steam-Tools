@@ -18,11 +18,10 @@ public static class LuaLoader
     public static readonly string[] Markers = ["OpenSteamTool.dll", "xinput1_4.dll", "dwmapi.dll", "hid.dll"];
     public const string MissingMessage = "No Lua loader was found in the Steam folder, so Steam cannot see added games. Install BetterSteamTools (dwmapi.dll, xinput1_4.dll and OpenSteamTool.dll next to steam.exe) or select the correct Steam folder in Folders.";
     public const string UnsupportedMessage = "BetterSteamTools does not support the installed Steam build yet ({0}): Steam shows BetterSteamTools errors, and added games will appear in the library only after a BetterSteamTools update.";
-    // Pinned release: the archive hash is checked before anything is written into the Steam folder.
     public const string Source = "madoiscool/BetterSteamTools";
-    public const string Version = "1.0.4";
-    public const string ArchiveUrl = "https://github.com/madoiscool/BetterSteamTools/releases/download/v1.0.4/OpenSteamTool-v1.0.4-Release.zip";
-    public const string ArchiveSha256 = "06a32ffbf86dbb281eefb143dc4d90a7710889aed550cc923c4ccdc5a8455e34";
+    public const string Version = "1.1.1";
+    public const string ArchiveUrl = "https://github.com/madoiscool/BetterSteamTools/releases/download/v1.1.1/OpenSteamTool-v1.1.1-Release.zip";
+    public const string ArchiveSha256 = "E18024239B0C8266CD7B1FEBAF7B4D85C2E0AF2B0F39E0361B914AD11B798CA2";
     public static readonly string[] Files = ["dwmapi.dll", "xinput1_4.dll", "OpenSteamTool.dll"];
     // BetterSteamTools hooks Steam through signatures (pattern) and an IPC spec (ipc) published per steamclient64.dll/steamui.dll build.
     private static readonly (string Channel, string Component, string File)[] Components = [("pattern", "steamclient", "steamclient64.dll"), ("pattern", "steamui", "steamui.dll"), ("ipc", "steamclient", "steamclient64.dll")];
@@ -285,7 +284,8 @@ public static class LuaLoader
                 if (target.Length > 16L * 1024 * 1024)
                     throw new InvalidDataException("The BetterSteamTools archive is too large.");
             }
-            return Install(archive, steamRoot, stateFile);
+            // Install verifies the archive before reading its payload or modifying Steam.
+            return Install(archive, steamRoot, stateFile, backupRoot: Path.Combine(tempDirectory, "backups"));
         }
         finally
         {
@@ -299,7 +299,7 @@ public static class LuaLoader
         }
     }
 
-    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version)
+    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version, string? backupRoot = null)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
@@ -324,6 +324,17 @@ public static class LuaLoader
         var state = ReadState(stateFile);
         var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var changes = new List<(string Path, string? Old)>();
+        var oldState = File.Exists(stateFile) ? File.ReadAllBytes(stateFile) : null;
+        if (backupRoot != null && NeedsInstall(steamRoot, stateFile) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
+        {
+            backupRoot = Path.Combine(backupRoot, "loader-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backupRoot);
+            foreach (var name in Files)
+                if (File.Exists(Path.Combine(steamRoot, name)))
+                    File.Copy(Path.Combine(steamRoot, name), Path.Combine(backupRoot, name));
+            if (oldState != null)
+                File.WriteAllBytes(Path.Combine(backupRoot, "loader-state.json"), oldState);
+        }
         try
         {
             foreach (var file in payload)
@@ -356,27 +367,28 @@ public static class LuaLoader
             if (owned.Count > 0)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(stateFile))!);
-                File.WriteAllText(stateFile, JsonSerializer.Serialize(new LoaderState(version, owned, Source)));
+                WriteAtomic(stateFile, System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new LoaderState(version, owned, Source))));
             }
         }
-        catch
+        catch (Exception failure)
         {
+            var errors = new List<Exception>();
             foreach (var change in changes.AsEnumerable().Reverse())
-            {
-                try
-                {
-                    if (File.Exists(change.Path))
-                        File.Delete(change.Path);
-                }
-                catch { }
-                // Restore the original even if the new file could not be deleted; overwriting is still possible when it is not locked.
                 try
                 {
                     if (change.Old != null)
                         File.Move(change.Old, change.Path, true);
+                    else if (File.Exists(change.Path))
+                        File.Delete(change.Path);
                 }
-                catch { }
+                catch (Exception error) { errors.Add(error); }
+            try
+            {
+                RestoreOriginal(stateFile, oldState);
             }
+            catch (Exception error) { errors.Add(error); }
+            if (errors.Count > 0)
+                throw new IncompleteInstallRollbackException(backupRoot ?? steamRoot, new AggregateException(new[] { failure }.Concat(errors)));
             throw;
         }
         RemoveReplaced(steamRoot);
@@ -461,6 +473,29 @@ public static class LuaLoader
             return Convert.ToHexString(SHA256.HashData(stream)).Equals(expected, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static void RestoreOriginal(string path, byte[]? original)
+    {
+        if (original == null)
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+            return;
+        }
+        if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(original))
+            return;
+        WriteAtomic(path, original);
+    }
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        var temporary = path + ".fst-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllBytes(temporary, bytes);
+            File.Move(temporary, path, true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     private static void RemoveReplaced(string steamRoot)

@@ -1,5 +1,7 @@
 # Fast Steam Tools
 
+Windows includes an experimental family compatibility module for Lua-added games, managed separately from BetterSteamTools and its automatic updates. Enable it in FST settings and keep FST running to use it.
+
 <img src="packaging/linux/fst.svg" alt="FST" width="72">
 
 FST is a utility for adding games to Steam using Lua manifests.
@@ -90,7 +92,7 @@ sudo dnf remove fast-steam-tools
 
 ## Build from source
 
-Requires .NET 9 SDK. From the repository root:
+Requires .NET 9 SDK; Windows builds also require CMake, Git and Visual Studio C++ x64 tools. From the repository root:
 
 ```powershell
 # Windows

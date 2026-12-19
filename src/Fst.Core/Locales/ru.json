@@ -239,7 +239,16 @@
     "Installed version: {0}. Open the release page for downloads and installation instructions.": "Установлена версия {0}. Откройте страницу релиза, чтобы скачать обновление и прочитать инструкцию по установке.",
     "Critical announcements ({0})": "Критические объявления ({0})",
     "A new version is available. Open the release page to download it.": "Доступна новая версия. Скачайте её на странице релиза.",
-    "Download": "Скачать"
+    "Download": "Скачать",
+    "Experimental family compatibility": "Экспериментальная совместимость с семейной библиотекой",
+    "Family module active": "Семейный модуль активен",
+    "Family module: waiting for Steam traffic": "Семейный модуль ожидает данные Steam",
+    "Family module does not support this Steam build. See logs.": "Семейный модуль не поддерживает эту сборку Steam. См. логи.",
+    "Restart Steam to load the updated family module.": "Перезапустите Steam для обновления семейного модуля.",
+    "Family module reached its memory limit. Restart Steam to enable it again.": "Достигнут лимит памяти семейного модуля. Перезапустите Steam, чтобы снова включить его.",
+    "Steam compatibility changed. Restart Steam to enable the family module again.": "Совместимость Steam изменилась. Перезапустите Steam, чтобы снова включить семейный модуль.",
+    "Family module failed. See logs and restart Steam.": "Ошибка семейного модуля. См. логи и перезапустите Steam.",
+    "Family module is missing from this FST build.": "В этой сборке FST отсутствует семейный модуль."
   },
   "store": {
     "Connect Ryuu": "Подключить Ryuu",

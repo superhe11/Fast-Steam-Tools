@@ -10,14 +10,18 @@ internal sealed class SettingsForm : FstWindow
     private readonly Label ryuuTitle, ryuuDetail, steamTitle, steamDetail;
     private readonly FstButton connectButton, restartButton, steamAction;
     private string steamNote = "";
+    private readonly FstCheckBox familyMode;
+    private bool refreshingFamilyMode;
+    private readonly FamilyModuleService? familyModule;
     private readonly AppNewsService? news;
     private readonly FstButton? newsButton;
     private readonly Panel? mainNews, homeContent;
     private readonly Action? openNews;
     private string? mainNewsKey;
-    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null) : base("Fast Steam Tools", new Size(660, news is null ? 532 : 582))
+    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null, FamilyModuleService? familyModule = null) : base("Fast Steam Tools", new Size(660, news is null ? 572 : 622))
     {
         this.settings = settings;
+        this.familyModule = familyModule;
         this.injector = injector;
         this.session = session;
         this.news = news;
@@ -91,29 +95,44 @@ internal sealed class SettingsForm : FstWindow
             }
             finally { if (!IsDisposed) { steamAction.Enabled = restart.Enabled = true; RefreshStatus(); } }
         };
-        var options = UiTheme.Card(new Rectangle(20, 304, 620, 106));
+        var options = UiTheme.Card(new Rectangle(20, 304, 620, 146));
         Controls.Add(options);
         var startup = new FstCheckBox { Text = "Start with Windows", Checked = Startup.Enabled, Bounds = new Rectangle(18, 18, 580, 28) };
         var autoRestart = new FstCheckBox { Text = "Restart Steam after adding a game", Checked = settings.RestartAfterInstall, Bounds = new Rectangle(18, 59, 580, 28) };
         options.Controls.Add(startup);
         options.Controls.Add(autoRestart);
+        familyMode = new FstCheckBox { Text = "Experimental family compatibility", Bounds = new Rectangle(18, 100, 580, 28) };
+        options.Controls.Add(familyMode);
+        familyMode.CheckedChanged += (_, _) =>
+        {
+            if (refreshingFamilyMode)
+                return;
+            var previous = settings.FamilyCompatibilityEnabled;
+            try
+            {
+                settings.FamilyCompatibilityEnabled = familyMode.Checked;
+                settings.Save();
+            }
+            catch (Exception e) { settings.FamilyCompatibilityEnabled = previous; steamNote = L.T(e.Message); }
+            RefreshStatus();
+        };
         startup.CheckedChanged += (_, _) => { try { Startup.Set(startup.Checked); } catch { UiTheme.SetText(steamDetail, "Could not change startup settings."); } };
         autoRestart.CheckedChanged += (_, _) => { settings.RestartAfterInstall = autoRestart.Checked; settings.Save(); };
-        var paths = UiTheme.Button("Folders", new Rectangle(20, 424, 303, 36));
+        var paths = UiTheme.Button("Folders", new Rectangle(20, 464, 303, 36));
         paths.Click += (_, _) => new PathsForm(settings).ShowDialog(this);
         Controls.Add(paths);
-        var logs = UiTheme.Button("Logs", new Rectangle(337, 424, 303, 36));
+        var logs = UiTheme.Button("Logs", new Rectangle(337, 464, 303, 36));
         logs.Click += (_, _) => Shell.OpenLogs();
         Controls.Add(logs);
-        var library = UiTheme.Button("Added Lua", new Rectangle(20, 474, 303, 36));
+        var library = UiTheme.Button("Added Lua", new Rectangle(20, 514, 303, 36));
         library.Click += (_, _) => new LibraryForm(settings).ShowDialog(this);
         Controls.Add(library);
-        var uninstall = UiTheme.Button("Uninstall FST", new Rectangle(337, 474, 303, 36));
+        var uninstall = UiTheme.Button("Uninstall FST", new Rectangle(337, 514, 303, 36));
         uninstall.Click += (_, _) => new UninstallForm(settings, session).ShowDialog(this);
         Controls.Add(uninstall);
         if (news is not null && openNews is not null)
         {
-            newsButton = UiTheme.Button("News and updates", new Rectangle(20, 524, 620, 36));
+            newsButton = UiTheme.Button("News and updates", new Rectangle(20, 564, 620, 36));
             newsButton.Click += (_, _) => openNews();
             Controls.Add(newsButton);
             homeContent = new Panel { Name = "HomeContent", AutoScroll = true };
@@ -131,6 +150,14 @@ internal sealed class SettingsForm : FstWindow
     }
     public void RefreshStatus()
     {
+        refreshingFamilyMode = true;
+        try
+        {
+            familyMode.Enabled = familyModule?.Available ?? false;
+            familyMode.Checked = settings.FamilyCompatibilityEnabled;
+        }
+        catch (Exception e) { familyMode.Enabled = false; steamNote = L.T(e.Message); }
+        finally { refreshingFamilyMode = false; }
         RefreshMainNews();
         if (newsButton is not null && news is not null)
         {
@@ -153,8 +180,41 @@ internal sealed class SettingsForm : FstWindow
         UiTheme.SetText(steamAction, blocked ? "Allow updates" : "Roll back Steam");
         restartButton.Top = showAction ? 12 : 32;
         restartButton.Height = showAction ? 36 : 38;
-        UiTheme.SetText(steamDetail, steamNote.Length > 0 ? steamNote : unsupported ? "BetterSteamTools does not support this Steam build" : blocked ? "Steam updates are disabled by FST" : "");
+        UiTheme.SetText(steamDetail, SteamDetailStatus(steamNote, unsupported, blocked, familyModule?.State));
         steamTitle.Top = steamDetail.Text.Length > 0 ? 16 : (104 - steamTitle.Height) / 2;
+    }
+
+    internal static string SteamDetailStatus(string note, bool unsupported, bool blocked, string? familyState)
+    {
+        var family = FamilyModuleStatus(familyState);
+        if (note.Length > 0)
+            return note;
+        if (unsupported)
+            return "BetterSteamTools does not support this Steam build";
+        if (familyState?.StartsWith("restart-required:") == true)
+            return family;
+        return blocked ? "Steam updates are disabled by FST" : family;
+    }
+
+    private static string FamilyModuleStatus(string? state)
+    {
+        if (state == "active")
+            return L.T("Family module active");
+        if (state == "waiting-packets")
+            return L.T("Family module: waiting for Steam traffic");
+        if (state?.StartsWith("unsupported:") == true)
+            return L.T("Family module does not support this Steam build. See logs.");
+        if (state == "restart-required:send-buffer-limit")
+            return L.T("Family module reached its memory limit. Restart Steam to enable it again.");
+        if (state is "restart-required:hook-changed" or "restart-required:steamclient-changed")
+            return L.T("Steam compatibility changed. Restart Steam to enable the family module again.");
+        if (state?.StartsWith("restart-required:") == true)
+            return L.T("Restart Steam to load the updated family module.");
+        if (state?.StartsWith("error:") == true)
+            return L.T("Family module failed. See logs and restart Steam.");
+        if (state?.StartsWith("unavailable:") == true)
+            return L.T("Family module is missing from this FST build.");
+        return "";
     }
 
     private void RefreshMainNews()
