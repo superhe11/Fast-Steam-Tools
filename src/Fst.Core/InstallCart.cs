@@ -116,7 +116,11 @@ public sealed class InstallCart
                 return null;
             var results = items.ToDictionary(i => i.AppId);
             var next = entries.Where(e => results.GetValueOrDefault(e.AppId)?.Installed != true)
-                .Select(e => fromCart && results.TryGetValue(e.AppId, out var item) ? e with { Failed = !item.Skipped } : e).ToArray();
+                .Select(e => fromCart && results.TryGetValue(e.AppId, out var item) && !item.Skipped
+                    ? e with
+                    {
+                        Failed = true
+                    } : e).ToArray();
             try
             {
                 Save(next);

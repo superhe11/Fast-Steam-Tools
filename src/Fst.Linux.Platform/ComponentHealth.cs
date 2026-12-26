@@ -17,8 +17,7 @@ public sealed record ComponentHealth(int Pid, string? SlsError, string? LumaErro
             if (steam.ProcessName != "steam")
                 return null;
             var started = steam.StartTime.ToUniversalTime();
-            return Inspect(pid, DateTime.UtcNow - started,
-                ReadCurrent(Path.Combine(Settings.Home, ".SLSsteam.log"), started),
+            return Inspect(pid, started, Path.Combine(Settings.Home, ".SLSsteam.log"),
                 ReadCurrent(Path.Combine(Settings.Xdg("XDG_CACHE_HOME", ".cache"), "lumalinux/status.json"), started));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -27,12 +26,15 @@ public sealed record ComponentHealth(int Pid, string? SlsError, string? LumaErro
         }
     }
 
+    private static bool Current(FileInfo file, DateTime started) =>
+        file.Exists && file.LinkTarget == null && file.LastWriteTimeUtc >= started.AddSeconds(-1);
+
     private static string ReadCurrent(string path, DateTime started)
     {
         try
         {
             var file = new FileInfo(path);
-            if (!file.Exists || file.LinkTarget != null || file.LastWriteTimeUtc < started.AddSeconds(-1))
+            if (!Current(file, started))
                 return "";
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var buffer = new byte[Math.Min(input.Length, 128 * 1024)];
@@ -42,19 +44,69 @@ public sealed record ComponentHealth(int Pid, string? SlsError, string? LumaErro
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
 
-    internal static ComponentHealth Inspect(int pid, TimeSpan age, string log, string status)
+    private enum Startup
+    {
+        Unknown, Loaded, Aborted
+    }
+    private sealed record LogSnapshot(string Path, int Pid, DateTime Started, DateTime Modified, long Length, Startup State);
+    private static LogSnapshot? lastLog;
+
+    private static Startup ReadStartup(string path, int pid, DateTime started)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            if (!Current(file, started))
+                return Startup.Unknown;
+            // The desktop polls every two seconds. Reuse only an unchanged log for the same process.
+            if (lastLog is { } cached && cached.Path == path && cached.Pid == pid && cached.Started == started
+                && cached.Modified == file.LastWriteTimeUtc && cached.Length == file.Length)
+                return cached.State;
+
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var state = ScanStartup(input, pid);
+            lastLog = new(path, pid, started, file.LastWriteTimeUtc, file.Length, state);
+            return state;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Startup.Unknown; }
+    }
+
+    private static Startup ScanStartup(Stream input, int pid)
+    {
+        const int block = 32 * 1024;
+        // Include enough of the next block to recognize a split marker, PID or abort.
+        const int overlap = 32;
+        var end = input.Length;
+        var buffer = new byte[Math.Min(end, block + overlap)];
+        var chars = new char[buffer.Length];
+        var aborted = false;
+        for (var offset = end; offset > 0;)
+        {
+            offset = Math.Max(0, offset - block);
+            input.Position = offset;
+            var bytes = buffer.AsSpan(0, (int)Math.Min(end - offset, buffer.Length));
+            input.ReadExactly(bytes);
+            ReadOnlySpan<char> text = chars.AsSpan(0, System.Text.Encoding.UTF8.GetChars(bytes, chars));
+            var marker = text.LastIndexOf("loading in steam (", StringComparison.Ordinal);
+            if (marker >= 0 && !text[marker..].StartsWith($"loading in steam ({pid})", StringComparison.Ordinal))
+                return Startup.Unknown;
+            aborted |= text[Math.Max(0, marker)..].Contains("Aborting...", StringComparison.OrdinalIgnoreCase);
+            if (marker >= 0)
+                return aborted ? Startup.Aborted : Startup.Loaded;
+        }
+        return Startup.Unknown;
+    }
+
+    internal static ComponentHealth Inspect(int pid, DateTime started, string logPath, string status)
     {
         // Ignore the previous client during restart, including incomplete status files.
-        var settled = age >= TimeSpan.FromSeconds(60);
-        string? sls = null;
-        var marker = log.LastIndexOf("loading in steam (", StringComparison.Ordinal);
-        if (marker < 0 || !log.AsSpan(marker).StartsWith($"loading in steam ({pid})"))
+        var settled = DateTime.UtcNow - started >= TimeSpan.FromSeconds(60);
+        var sls = ReadStartup(logPath, pid, started) switch
         {
-            if (settled)
-                sls = "SLSsteam startup could not be confirmed.";
-        }
-        else if (log.AsSpan(marker).Contains("Aborting...", StringComparison.OrdinalIgnoreCase))
-            sls = "SLSsteam stopped during startup. Check Steam compatibility. Added games may be missing.";
+            Startup.Unknown when settled => "SLSsteam startup could not be confirmed.",
+            Startup.Aborted => "SLSsteam stopped during startup. Check Steam compatibility. Added games may be missing.",
+            _ => null
+        };
         string? luma = settled ? "LumaLinux startup could not be confirmed." : null;
         try
         {

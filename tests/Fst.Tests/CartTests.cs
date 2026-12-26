@@ -46,6 +46,16 @@ internal static class CartTests
         retry.Refresh();
         retry.Select(failedOnly: true);
         check(cart.Prepare(retry.Selected, []).SequenceEqual(["30"]), "retry targets only failures, leaving skipped and unselected games alone");
+        var skipped = await BatchInstaller.RunAsync(retry.Selected,
+            (_, _) => throw new Exception("cancelled retry started"), () => Task.CompletedTask,
+            (_, _) => { }, () => { }, true, (_, _) => { }, e => e.Message, cancel.Token);
+        cart.Apply(skipped.Items, true);
+        cart = new InstallCart(directory);
+        retry = new CartSelection(cart);
+        retry.Refresh();
+        retry.Select(failedOnly: true);
+        check(skipped.Cancelled && skipped.Items.Single().Skipped && retry.Selected.SequenceEqual(["30"]),
+            "cancelling a retry preserves the previous failure after reload");
         cart.Apply([new("30", true)], false);
         cart.Remove(["20"]);
         check(new InstallCart(directory).Ids.SequenceEqual(["40"]), "direct install and manual removal also update saved cart");

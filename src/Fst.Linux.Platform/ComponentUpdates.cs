@@ -30,9 +30,9 @@ public static class ComponentUpdates
     {
         var root = Settings.Xdg("XDG_DATA_HOME", ".local/share");
         return RuntimeInformation.ProcessArchitecture == Architecture.X64
-            && settings.SlsLibrary == Path.Combine(root, "SLSsteam/x86_64/SLSsteam.so")
-            && settings.LumaLibrary == Path.Combine(root, "lumalinux/liblumalinux-x86_64.so")
-            && (string.IsNullOrWhiteSpace(settings.LumaTool) || settings.LumaTool == Path.Combine(root, "lumalinux/tools/steamidra_lite.py"));
+            && settings.SlsLibrary == Path.Combine(root, "SLSsteam", "x86_64", "SLSsteam.so")
+            && settings.LumaLibrary == Path.Combine(root, "lumalinux", "liblumalinux-x86_64.so")
+            && (string.IsNullOrWhiteSpace(settings.LumaTool) || settings.LumaTool == Path.Combine(root, "lumalinux", "tools", "steamidra_lite.py"));
     }
 
     private static Installed Identify(string receipt, string sls, string x64, string x86)
