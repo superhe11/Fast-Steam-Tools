@@ -2,14 +2,22 @@ using L = Fst.Core.Localization;
 
 namespace Fst.Core;
 
-public sealed record BatchItem(string AppId, bool Installed, string? Error = null);
+public sealed record BatchItem(string AppId, bool Installed, string? Error = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Skipped
+    {
+        get; init;
+    }
+}
 public sealed record BatchResult(BatchItem[] Items, string? LifecycleError, bool Cancelled = false);
 
 public static class BatchInstaller
 {
+    public const int MaxApps = 200;
     public static string[] Validate(string[] ids)
     {
-        if (ids.Length is < 1 or > 200)
+        if (ids.Length is < 1 or > MaxApps)
             throw new InvalidDataException(L.T("A bundle must contain between 1 and 200 apps."));
         foreach (var id in ids)
             ManifestInstaller.ValidateAppId(id);
@@ -75,7 +83,10 @@ public static class BatchInstaller
                     results[id] = new(id, false, message);
                     foreach (var (remainingId, _) in archives)
                         results.TryAdd(remainingId, new(remainingId, false,
-                            L.T("Installation skipped: the batch stopped because rollback was incomplete.")));
+                            L.T("Installation skipped: the batch stopped because rollback was incomplete."))
+                        {
+                            Skipped = true
+                        });
                     return new(ids.Select(appId => results[appId]).ToArray(),
                         L.F("Batch stopped. Steam has been left closed. {0}", message));
                 }
@@ -97,7 +108,10 @@ public static class BatchInstaller
         BatchResult Cancelled(string? lifecycleError = null)
         {
             foreach (var id in ids)
-                results.TryAdd(id, new(id, false, L.T("Installation skipped: the batch was cancelled.")));
+                results.TryAdd(id, new(id, false, L.T("Installation skipped: the batch was cancelled."))
+                {
+                    Skipped = true
+                });
             return new(ids.Select(id => results[id]).ToArray(), lifecycleError, true);
         }
     }

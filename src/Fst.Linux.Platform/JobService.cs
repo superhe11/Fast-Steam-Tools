@@ -39,9 +39,13 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             throw new InvalidOperationException(L.T("Wait for the installation to finish."));
         return new Lease(gate);
     }
+    private string[] Installed() => LuaCatalog.List(settings.LuaDirectories()).Select(e => e.AppId).ToArray();
+    public InstallCart Cart { get; } = new(Settings.DataRoot);
+    public void InstallSelected(string[] ids) => StartBatch(ids, fromCart: true);
     public object Dispatch(string method, JsonElement args) => method switch
     {
-        "status" => new { installed = LuaCatalog.List(settings.LuaDirectories()).Select(e => e.AppId).ToArray(), busy = IsBusy, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations },
+        "status" => new { installed = Installed(), cart = Cart.Ids, busy = IsBusy, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations },
+        "addToCart" => Cart.Add(args.GetProperty("apps"), Installed()),
         "connect" => OpenConnection(),
         "installBatch" => StartBatch(args.GetProperty("appids").EnumerateArray().Select(id => id.GetString()!).ToArray()),
         "cancelBatch" => new { cancellationRequested = CancelBatch(args.GetProperty("jobId").GetString()!) },
@@ -84,6 +88,8 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                     _ => "Installing Lua and manifests…"
                 })));
                 Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", id, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
+                if (Cart.Apply([new(id, true)], false) is { } cartWarning)
+                    Log("{0}", cartWarning);
                 jobs[jobId] = new("complete", L.T("Added to library"));
                 notify(L.F("Game {0} added.", id));
             }
@@ -95,13 +101,15 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             jobId
         };
     }
-    private object StartBatch(string[] ids)
+    private object StartBatch(string[] ids, bool fromCart = false)
     {
         ids = BatchInstaller.Validate(ids);
         var lease = BeginMaintenance();
         string key;
         try
         {
+            if (fromCart)
+                ids = Cart.Prepare(ids, Installed());
             SlsBackend.RequireReady(settings);
             key = session.RequireKey();
         }
@@ -143,8 +151,9 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                         return e is HttpRequestException or OperationCanceledException ? RyuuSession.SafeError(e) : L.T(e.Message);
                     }, operation.Token);
                 operation.Complete();
-                var count = result.Items.Count(i => i.Installed);
-                var (state, message) = BatchReporting.Format(result, ids.Length);
+                var (state, message) = BatchReporting.Format(result, ids.Length, fromCart: fromCart);
+                if (Cart.Apply(result.Items, fromCart) is { } cartWarning)
+                    message += "\n" + cartWarning;
                 BatchReporting.Publish(() => jobs[jobId] = new(state, message, result.Items),
                     () => Log("{0}", message), () => notify(message));
             }

@@ -49,6 +49,7 @@ void AtomicWrite(string path, byte[]? bytes)
 try
 {
     Directory.CreateDirectory(Settings.DataRoot);
+    await ComponentTests.Run(sandbox, Check);
     var localeJobs = new JobService(new Settings { SteamRoot = Path.Combine(sandbox, "locale-steam") }, new RyuuSession(loadSaved: false), _ => { }, () => { });
     Localization.Language = "be";
     using (var empty = JsonDocument.Parse("{}"))
@@ -56,6 +57,24 @@ try
         var status = JsonSerializer.SerializeToElement(localeJobs.Dispatch("status", empty.RootElement));
         Check(status.GetProperty("language").GetString() == "be" && status.GetProperty("translations").GetProperty("Connect Ryuu").GetString() == "Падключыць Ryuu", "Linux bridge exports the selected locale to the store");
     }
+    var request = JsonSerializer.SerializeToElement(new
+    {
+        apps = new[] { new { appid = "440", name = "Test" } }
+    });
+    localeJobs.Dispatch("addToCart", request);
+    var cartStatus = JsonSerializer.SerializeToElement(localeJobs.Dispatch("status", default));
+    Check(cartStatus.GetProperty("cart")[0].GetString() == "440" && !localeJobs.IsBusy, "store can queue a game without authentication or starting installation");
+    using (localeJobs.BeginMaintenance())
+    {
+        try
+        {
+            localeJobs.InstallSelected(["440"]);
+            throw new Exception("cart bypassed maintenance");
+        }
+        catch (InvalidOperationException) { }
+    }
+    Check(!localeJobs.IsBusy && localeJobs.Cart.Ids.SequenceEqual(["440"]), "busy checkout leaves the cart intact");
+    localeJobs.Cart.Remove(["440"]);
     Localization.Language = "ru";
     var config = Path.Combine(sandbox, "config.yaml");
     var keys = Path.Combine(sandbox, "keys.txt");

@@ -64,6 +64,8 @@ For installation from the archive, desktop requirements, and Steam setup, see th
 
 FST runs in the system tray. Click its icon to open the menu. Use **RU / en** to switch the interface and log language.
 
+For a batch installation, click **Add to FST cart** on game or bundle pages. Open **Cart** in FST, select games and click **Install**. The cart holds up to 200 apps across restarts. Successful installations leave the cart, and skipped games stay in it. To retry only failed games, click **Select failed**, then **Install**.
+
 In **Added Lua**, search by game name or AppID and remove one or more entries.
 
 ## Troubleshooting

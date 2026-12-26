@@ -30,9 +30,12 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
     // True during a game install or a Steam rollback: both change Steam, so Lua removal and uninstall wait for them.
     public static bool InstallationActive => SteamControl.Busy;
     public bool IsBusy => gate.CurrentCount == 0;
+    public InstallCart Cart { get; } = new(Settings.DataRoot);
+    public void InstallSelected(string[] ids) => StartBatch(ids, fromCart: true);
     public object Dispatch(string method, JsonElement args) => method switch
     {
-        "status" => new { installed = Installed(), busy = gate.CurrentCount == 0, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations, loader = LuaLoader.Find(settings.SteamRoot) },
+        "status" => new { installed = Installed(), cart = Cart.Ids, busy = gate.CurrentCount == 0, connected = session.Connected, authStatus = session.Status, restartAfterInstall = settings.RestartAfterInstall, batchInstall = true, batchCancel = true, activeBatchJobId = activeBatch?.JobId, language = L.Language, translations = L.StoreTranslations, loader = LuaLoader.Find(settings.SteamRoot) },
+        "addToCart" => Cart.Add(args.GetProperty("apps"), Installed()),
         "connect" => OpenConnection(),
         "cancelBatch" => new { cancellationRequested = CancelBatch(args.GetProperty("jobId").GetString()!) },
         "installBatch" => StartBatch(args.GetProperty("appids").EnumerateArray().Select(id => id.GetString()!).ToArray()),
@@ -48,7 +51,7 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             opened = true
         };
     }
-    private object StartBatch(string[] ids)
+    private object StartBatch(string[] ids, bool fromCart = false)
     {
         ids = BatchInstaller.Validate(ids);
         var authKey = session.RequireKey();
@@ -58,6 +61,12 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
             SteamControl.End();
             throw new InvalidOperationException(L.T("An installation is already in progress. Please wait."));
         }
+        try
+        {
+            if (fromCart)
+                ids = Cart.Prepare(ids, Installed());
+        }
+        catch { gate.Release(); SteamControl.End(); throw; }
         var jobId = Guid.NewGuid().ToString("N");
         var operation = new BatchOperation(jobId, ids);
         operation.Update("preparing", ids[0]);
@@ -96,7 +105,9 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                 operation.Complete();
                 var count = result.Items.Count(i => i.Installed);
                 var unsupported = count > 0 ? await UnsupportedSteamWarningAsync(settings) : null;
-                var (state, message) = BatchReporting.Format(result, ids.Length, !settings.RestartAfterInstall, unsupported);
+                var (state, message) = BatchReporting.Format(result, ids.Length, !settings.RestartAfterInstall, unsupported, fromCart);
+                if (Cart.Apply(result.Items, fromCart) is { } cartWarning)
+                    message += "\n" + cartWarning;
                 BatchReporting.Publish(() => jobs[jobId] = new(state, message, result.Items),
                     () => Log("{0}", message), () => (batchCompleted ?? notify)(message));
             }
@@ -156,6 +167,8 @@ public sealed class JobService(Settings settings, RyuuSession session, Action<st
                 jobs[id] = new("installing", L.T("Installing Lua and manifests…"));
                 var result = ManifestInstaller.Install(archive, appId, settings.Plan(), Path.Combine(Settings.DataRoot, "backups"));
                 Log("Installed game {0}: {1} Lua, {2} manifests. Backup: {3}", appId, result.LuaFiles, result.ManifestFiles, result.BackupDirectory);
+                if (Cart.Apply([new(appId, true)], false) is { } cartWarning)
+                    Log("{0}", cartWarning);
                 var unsupported = await UnsupportedSteamWarningAsync(settings);
                 if (settings.RestartAfterInstall)
                 {

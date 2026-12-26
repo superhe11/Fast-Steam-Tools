@@ -4,6 +4,9 @@ namespace Fst.App;
 
 internal sealed class SettingsForm : FstWindow
 {
+    private readonly JobService jobs;
+    private readonly FstButton cartButton;
+    private CartForm? cartForm;
     private readonly Settings settings;
     private readonly CdpInjector injector;
     private readonly RyuuSession session;
@@ -18,8 +21,9 @@ internal sealed class SettingsForm : FstWindow
     private readonly Panel? mainNews, homeContent;
     private readonly Action? openNews;
     private string? mainNewsKey;
-    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, Action connect, AppNewsService? news = null, Action? openNews = null, FamilyModuleService? familyModule = null) : base("Fast Steam Tools", new Size(660, news is null ? 572 : 622))
+    public SettingsForm(Settings settings, CdpInjector injector, RyuuSession session, JobService jobs, Action connect, AppNewsService? news = null, Action? openNews = null, FamilyModuleService? familyModule = null) : base("Fast Steam Tools", new Size(660, 622))
     {
+        this.jobs = jobs;
         this.settings = settings;
         this.familyModule = familyModule;
         this.injector = injector;
@@ -130,9 +134,20 @@ internal sealed class SettingsForm : FstWindow
         var uninstall = UiTheme.Button("Uninstall FST", new Rectangle(337, 514, 303, 36));
         uninstall.Click += (_, _) => new UninstallForm(settings, session).ShowDialog(this);
         Controls.Add(uninstall);
+        cartButton = UiTheme.Button("Cart", new Rectangle(20, 564, 303, 36));
+        cartButton.Click += (_, _) =>
+        {
+            if (cartForm is null || cartForm.IsDisposed)
+            {
+                cartForm = new CartForm(jobs, session, connect);
+                cartForm.Show(this);
+            }
+            cartForm.Activate();
+        };
+        Controls.Add(cartButton);
         if (news is not null && openNews is not null)
         {
-            newsButton = UiTheme.Button("News and updates", new Rectangle(20, 564, 620, 36));
+            newsButton = UiTheme.Button("News and updates", new Rectangle(337, 564, 303, 36));
             newsButton.Click += (_, _) => openNews();
             Controls.Add(newsButton);
             homeContent = new Panel { Name = "HomeContent", AutoScroll = true };
@@ -158,6 +173,7 @@ internal sealed class SettingsForm : FstWindow
         }
         catch (Exception e) { familyMode.Enabled = false; steamNote = L.T(e.Message); }
         finally { refreshingFamilyMode = false; }
+        UiTheme.SetText(cartButton, L.F("Cart ({0})", jobs.Cart.Count));
         RefreshMainNews();
         if (newsButton is not null && news is not null)
         {

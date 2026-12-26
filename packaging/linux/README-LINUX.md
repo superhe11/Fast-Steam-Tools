@@ -64,6 +64,14 @@ Install both SLSsteam and lumalinux before adding a game through FST.
 
 FST uses Steam's local CEF interface (port 8080) for its store UI when the endpoint is available. The button and RU/EN messages reuse the Windows store frontend. No local HTTP installation server is started.
 
+## Component updates and startup warnings
+
+In **Settings**, choose **Update components** with Steam closed or enable **Automatically update SLSsteam and LumaLinux**. Automatic updates are off by default. While FST is running, it checks at the first opportunity with Steam closed, then every six hours. It never requests a Steam shutdown for maintenance.
+
+This applies to recognized x86-64 desktop installations under the user data directory. FST recognizes SLSsteam builds 20261112130346 and 20261220135540, LumaLinux v0.22.8 and v0.22.10 with both library architectures, and versions subsequently installed by FST. System packages, links and custom installations are excluded. SLSsteam extraction needs `/usr/bin/bsdtar`. FST checks the stable GitHub release assets against their SHA-256 digests, verifies the architecture and compares both Python tools with the release. A changed CLI requires a manual update of the matched set. FST backs up replaced files under `fst/backups` and rolls back failed writes.
+
+FST checks the current Steam PID against `~/.SLSsteam.log` and the LumaLinux status in the user cache. A startup abort, blocked component or missing confirmation after one minute produces a warning. A completed file installation alone does not establish that the game is visible.
+
 ## Data and removal
 
 - Settings: `${XDG_CONFIG_HOME:-~/.config}/fst/settings.json`.
