@@ -287,7 +287,17 @@ public static class SlsBackend
         return result;
     }
 
-    internal static string Commit(Dictionary<string, byte[]?> changes, string keysPath, Action<string, byte[]?>? writer = null)
+    internal static string Commit(Dictionary<string, byte[]?> changes, string keysPath, Action<string, byte[]?>? writer = null) =>
+        CommitFiles(changes, writer, () =>
+        {
+            if (OperatingSystem.IsLinux() && File.Exists(keysPath))
+                File.SetUnixFileMode(keysPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(Ownership, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        });
+
+    internal static string CommitFiles(Dictionary<string, byte[]?> changes, Action<string, byte[]?>? writer = null,
+        Action? finalize = null, Action? beforeWrite = null)
     {
         writer ??= Write;
         foreach (var path in changes.Keys)
@@ -312,13 +322,11 @@ public static class SlsBackend
         {
             foreach (var pair in changes)
             {
+                beforeWrite?.Invoke();
                 writer(pair.Key, pair.Value);
                 committed.Add(pair.Key);
             }
-            if (OperatingSystem.IsLinux() && File.Exists(keysPath))
-                File.SetUnixFileMode(keysPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            if (OperatingSystem.IsLinux())
-                File.SetUnixFileMode(Ownership, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            finalize?.Invoke();
         }
         catch (Exception failure)
         {

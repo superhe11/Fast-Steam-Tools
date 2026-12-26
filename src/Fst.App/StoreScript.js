@@ -3,13 +3,14 @@
   // CEF can expose the store URL before the new document has a root.
   // The injector will retry; leave no half-initialized bridge behind.
   if (!document.documentElement) return;
-  const version = 11;
+  const version = 12;
   if (window.__FSTStore?.version === version) return;
   window.__FSTStore?.dispose?.();
   const bridge = window.__FST = { version: 1, requests: {}, responses: {} };
   let disposed = false, currentApp = '', card = null, job = null;
   let status = { installed: [], busy: false }, connectionError = '';
   let timer, scheduled, polling = false, submitting = false, cancelling = false;
+  let adding = false, cartError = '';
   let nextRequest = 0;
   const t = value => Object.prototype.hasOwnProperty.call(status.translations || {}, value) ? status.translations[value] : value;
   const labels = {
@@ -22,8 +23,9 @@
   const bundlePage = () => /^\/(bundle|sub)\/\d+(?:\/|$)/.test(location.pathname);
   const pageId = () => bundlePage() ? location.pathname.match(/^\/(bundle|sub)\/(\d+)/).slice(1).join(':') : appId();
   // Read only the bundle/package contents, never recommendations or purchase links.
+  const bundleRows = () => Array.from(document.querySelectorAll('.bundle_package_item .tab_item[data-ds-appid], .package_landing_page_item_list .tab_item[data-ds-appid]'));
   function bundleApps() {
-    return [...new Set(Array.from(document.querySelectorAll('.bundle_package_item .tab_item[data-ds-appid], .package_landing_page_item_list .tab_item[data-ds-appid]'))
+    return [...new Set(bundleRows()
       .flatMap(el => el.getAttribute('data-ds-appid').split(',').map(id => id.trim())).filter(id => /^[1-9][0-9]{0,9}$/.test(id)))];
   }
   function rpc(method, args = {}) {
@@ -62,9 +64,10 @@
     const state = pageJob?.state;
     const buttonText = status.connected === false ? 'Connect Ryuu' : active && pageJob ? (labels[state] || 'Preparing…') : submitting ? 'Preparing…' :
       (installed || state === 'complete' ? 'Added to library' : bundlePage() ? 'Add bundle to library' : 'Add to library for free');
-    const message = connectionError || (status.connected === false ? 'Sign in with Discord' : '') || pageJob?.message ||
+    const queued = ids.length > 0 && ids.every(id => status.installed?.includes(id) || status.cart?.includes(id));
+    const message = connectionError || cartError || (status.connected === false ? 'Sign in with Discord' : '') || pageJob?.message ||
       (active ? job?.message || labels[job?.state] : '') || (state ? labels[state] : '') ||
-      (status.busy ? 'Another installation is running. Please wait.' : '');
+      (status.busy ? 'Another installation is running. Please wait.' : queued && !installed ? 'Open Cart in FST to install selected games.' : '');
     if (button.textContent !== t(buttonText)) button.textContent = t(buttonText);
     if (note.textContent !== t(message)) note.textContent = t(message);
     note.hidden = !message;
@@ -75,19 +78,49 @@
     drm.dataset.present = String(hasDenuvo);
     drm.hidden = !hasDenuvo;
     drm.title = t('According to the Steam store page');
-    button.disabled = Boolean(active || (status.connected !== false && (installed || state === 'complete')) || status.busy || connectionError || !ids.length);
-    card.dataset.error = String(state === 'failed' || state === 'partial' || Boolean(connectionError));
+    button.disabled = Boolean(adding || active || (status.connected !== false && (installed || state === 'complete')) || status.busy || connectionError || !ids.length);
+    card.dataset.error = String(state === 'failed' || state === 'partial' || Boolean(connectionError || cartError));
     button.setAttribute('aria-busy', String(Boolean(active)));
+    const cart = card.querySelector('[data-fst-cart]');
+    cart.hidden = !Array.isArray(status.cart) || installed || !ids.length;
+    cart.disabled = queued || adding || Boolean(connectionError || status.busy || active);
+    const cartText = t(queued ? 'In FST cart' : 'Add to FST cart');
+    if (cart.textContent !== cartText) cart.textContent = cartText;
     const cancel = card.querySelector('[data-fst-cancel]');
     cancel.hidden = !(status.batchCancel && job?.id && !terminal(job.state) && (job.canCancel || job.cancellationRequested));
     cancel.disabled = cancelling || !job?.canCancel || Boolean(job?.cancellationRequested);
     cancel.textContent = t(cancelling || job?.cancellationRequested ? 'Cancelling…' : 'Cancel batch');
   }
+  async function addToCart() {
+    if (adding || !Array.isArray(status.cart) || currentApp !== pageId()) return;
+    const page = currentApp;
+    const names = new Map();
+    if (bundlePage()) {
+      for (const row of bundleRows()) {
+        const id = row.getAttribute('data-ds-appid').trim();
+        if (!id.includes(',')) names.set(id, row.querySelector?.('.tab_item_name')?.textContent);
+      }
+    } else {
+      names.set(page, document.querySelector('#appHubAppName')?.textContent);
+    }
+    const apps = (bundlePage() ? bundleApps() : [page])
+      .filter(id => !status.installed?.includes(id) && !status.cart.includes(id))
+      .map(appid => ({ appid, name: (names.get(appid) || '').trim().slice(0, 256) }));
+    if (!apps.length) return;
+    adding = true; cartError = ''; render();
+    try {
+      const updated = await rpc('addToCart', { apps });
+      status.cart = updated;
+    } catch (error) {
+      if (page === currentApp) cartError = error.message;
+    } finally { adding = false; render(); }
+    refresh();
+  }
   async function install() {
     if (status.connected === false) { try { await rpc('connect'); } catch { connectionError = 'Open the Ryuu connection from the FST tray menu.'; render(); } return; }
     if (submitting || job && !terminal(job.state)) return;
     const id = currentApp;
-    submitting = true; job = null; render();
+    submitting = true; cartError = ''; job = null; render();
     try {
       const result = bundlePage()
         ? await rpc('installBatch', { appids: bundleApps().filter(app => !(status.installed || []).includes(app)) })
@@ -116,7 +149,7 @@
     if (disposed) return;
     const id = bundlePage() ? (status.batchInstall ? pageId() : '') : appId();
     if (id !== currentApp) {
-      card?.remove(); card = null; currentApp = id;
+      card?.remove(); card = null; currentApp = id; cartError = '';
       if (job?.appid !== id && terminal(job?.state)) job = null;
     }
     if (!id) return;
@@ -138,7 +171,10 @@
       const cancel = document.createElement('button');
       cancel.type = 'button'; cancel.dataset.fstCancel = ''; cancel.hidden = true;
       cancel.addEventListener('click', cancelBatch);
-      actions.append(button, drm, cancel); card.append(actions, note); host.prepend(card);
+      const cart = document.createElement('button');
+      cart.type = 'button'; cart.dataset.fstCart = ''; cart.hidden = true;
+      cart.addEventListener('click', addToCart);
+      actions.append(button, cart, drm, cancel); card.append(actions, note); host.prepend(card);
     }
     render();
   }
@@ -179,7 +215,7 @@
     #fst-store-action [data-fst-drm] { color:#9ba6ad; font-size:12px; }
     #fst-store-action [data-fst-drm][data-present="true"] { color:#e4ba89; border:1px solid #846747; padding:4px 8px; border-radius:2px; }
     #fst-store-action button { padding-left:40px; background-color:#668f25; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23fff' d='M7 7h18v4H11v3h10v4H11v7H7zm15 15h3v3h-3z'/%3E%3C/svg%3E"); background-position:10px center; background-size:22px; background-repeat:no-repeat; }
-    #fst-store-action [data-fst-cancel] { padding:10px 16px; background:#3b5265; font-size:13px; }
+    #fst-store-action [data-fst-cart], #fst-store-action [data-fst-cancel] { padding:10px 16px; background:#3b5265; font-size:13px; }
     #fst-store-action button:hover:not(:disabled) { background-color:#80b735; }
     #fst-store-action button:focus-visible { outline:2px solid #c7e6ff; outline-offset:3px; }
     #fst-store-action button:disabled { cursor:default; opacity:.65; }

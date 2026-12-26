@@ -17,6 +17,10 @@ public sealed class Settings
     public string LumaTool { get; set; } = "";
     public string Language { get; set; } = "ru";
     public bool RestartAfterInstall { get; set; } = true;
+    public bool AutoUpdateComponents
+    {
+        get; set;
+    }
     public bool AutoUpdate { get; set; } = true;
     public string LuaDirectory => Path.Combine(SteamRoot, "config", "stplug-in");
     public string DepotDirectory => Path.Combine(SteamRoot, "depotcache");
@@ -31,10 +35,11 @@ public sealed class Settings
             settings.SteamRoot = new[] { Path.Combine(Home, ".steam", "steam"), Path.Combine(Home, ".local", "share", "Steam") }.FirstOrDefault(p => File.Exists(Path.Combine(p, "steam.sh"))) ?? "";
         if (Directory.Exists(settings.SteamRoot))
             settings.SteamRoot = CanonicalDirectory(settings.SteamRoot);
+        var data = Xdg("XDG_DATA_HOME", ".local/share");
         if (string.IsNullOrWhiteSpace(settings.SlsLibrary))
-            settings.SlsLibrary = new[] { Path.Combine(Xdg("XDG_DATA_HOME", ".local/share"), "SLSsteam", "SLSsteam.so"), "/usr/lib/SLSsteam/SLSsteam.so", "/usr/lib/slssteam/SLSsteam.so", "/opt/SLSsteam/SLSsteam.so", Path.Combine(Home, "SLSsteam", "SLSsteam.so") }.FirstOrDefault(File.Exists) ?? "";
+            settings.SlsLibrary = new[] { Path.Combine(data, "SLSsteam", "x86_64", "SLSsteam.so"), Path.Combine(data, "SLSsteam", "SLSsteam.so"), "/usr/lib/SLSsteam/SLSsteam.so", "/usr/lib/slssteam/SLSsteam.so", "/opt/SLSsteam/SLSsteam.so", Path.Combine(Home, "SLSsteam", "SLSsteam.so") }.FirstOrDefault(File.Exists) ?? "";
         if (string.IsNullOrWhiteSpace(settings.LumaLibrary))
-            settings.LumaLibrary = new[] { Path.Combine(Home, ".local", "share", "lumalinux", "liblumalinux.so"), Path.Combine(Xdg("XDG_DATA_HOME", ".local/share"), "lumalinux", "liblumalinux.so"), "/usr/lib/lumalinux/liblumalinux.so" }.FirstOrDefault(File.Exists) ?? "";
+            settings.LumaLibrary = new[] { Path.Combine(data, "lumalinux", "liblumalinux-x86_64.so"), Path.Combine(data, "lumalinux", "liblumalinux.so"), Path.Combine(Home, ".local", "share", "lumalinux", "liblumalinux.so"), "/usr/lib/lumalinux/liblumalinux.so" }.FirstOrDefault(File.Exists) ?? "";
         if (string.IsNullOrWhiteSpace(settings.SteamLauncher))
             settings.SteamLauncher = new[] { Path.Combine(Home, ".local", "share", "SLSsteam", "path", "steam"), Path.Combine(Xdg("XDG_DATA_HOME", ".local/share"), "SLSsteam", "path", "steam") }.FirstOrDefault(File.Exists) ?? "";
         Directory.CreateDirectory(DataRoot);
@@ -257,7 +262,7 @@ public static class SteamControl
         return ProcessRunner.StartInfo(launcher, args);
     }
 
-    private static bool SteamRunning()
+    public static bool SteamRunning()
     {
         if (!OperatingSystem.IsLinux())
             return false;

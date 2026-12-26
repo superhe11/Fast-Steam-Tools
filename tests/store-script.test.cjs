@@ -21,6 +21,7 @@ class Element {
     for (const child of this.children) {
       if (selector === child.tag || selector === '[data-fst-message]' && 'fstMessage' in child.dataset ||
           selector === '[data-fst-drm]' && 'fstDrm' in child.dataset ||
+          selector === '[data-fst-cart]' && 'fstCart' in child.dataset ||
           selector === '[data-fst-cancel]' && 'fstCancel' in child.dataset) return child;
       const nested = child.querySelector(selector);
       if (nested) return nested;
@@ -28,20 +29,20 @@ class Element {
     return null;
   }
 }
-async function fixture({ pathname = '/bundle/123/', batchInstall = true, batchCancel = true, apps = ['10', '20, 30', '10'], installed = [], earlyDocument = false, language = 'ru' } = {}) {
+async function fixture({ pathname = '/bundle/123/', batchInstall = true, batchCancel = true, cart, cartError, apps = ['10', '20, 30', '10'], installed = [], earlyDocument = false, language = 'ru' } = {}) {
   const host = new Element('host');
   const window = {};
   const calls = [];
   const timers = [];
   let interval;
   const locale = code => JSON.parse(fs.readFileSync(path.join(__dirname, `../src/Fst.Core/Locales/${code}.json`), 'utf8')).store;
-  let currentStatus = { installed, connected: true, batchInstall, batchCancel, language, translations: locale(language) };
+  let currentStatus = { cart, installed, connected: true, batchInstall, batchCancel, language, translations: locale(language) };
   if (batchInstall === null) delete currentStatus.batchInstall;
   let job = { state: 'downloading', message: '' };
   const document = {
     head: new Element('head'), documentElement: new Element('html'),
     createElement: tag => new Element(tag),
-    querySelector: selector => selector === '#game_area_purchase' ? host : null,
+    querySelector: selector => selector === '#game_area_purchase' ? host : selector === '#appHubAppName' ? { textContent: '  Test game  ' } : null,
     querySelectorAll: selector => {
       if (selector === '.DRM_notice') return [];
       // Keep contents scoped so a recommended app cannot enter the queue.
@@ -59,6 +60,14 @@ async function fixture({ pathname = '/bundle/123/', batchInstall = true, batchCa
     const bridge = window.__FST;
     for (const [id, request] of Object.entries(bridge.requests)) {
       delete bridge.requests[id]; calls.push(request);
+      if (request.method === 'addToCart') {
+        if (cartError) bridge.responses[id] = { error: cartError };
+        else {
+          currentStatus.cart = currentStatus.cart.concat(request.args.apps.map(a => a.appid));
+          bridge.responses[id] = { result: currentStatus.cart };
+        }
+        continue;
+      }
       if (request.method === 'cancelBatch') job = { ...job, canCancel: false, cancellationRequested: true };
       bridge.responses[id] = { result: request.method === 'status' ? currentStatus : request.method === 'job' ? job : request.method === 'cancelBatch' ? { cancellationRequested: true } : { jobId: 'batch-1' } };
     }
@@ -264,7 +273,7 @@ for (const state of ['partial', 'failed', 'cancelled']) {
 
 for (const [language, bundle, cancel] of [
   ['en', 'Add bundle to library', 'Cancel batch'],
-  ['be', 'Дадаць бандл у бібліятэку', 'Скасаваць бандл']
+  ['be', 'Дадаць бандл у бібліятэку', 'Скасаваць усталяванне']
 ]) {
   test(`store uses ${language} labels supplied by backend and follows language changes`, async () => {
     const f = await fixture({ language });
@@ -280,3 +289,43 @@ for (const [language, bundle, cancel] of [
     assert.equal(f.host.querySelector('[data-fst-cancel]').textContent, 'Custom cancel');
   });
 }
+
+test('cart follows navigation and external removals without starting an install', async () => {
+  const f = await fixture({ pathname: '/app/440/', cart: [] });
+  const button = () => f.host.querySelector('[data-fst-cart]');
+  assert.equal(button().textContent, 'В корзину FST');
+  const pending = button().listeners.click();
+  await button().listeners.click();
+  await f.flush(); await pending;
+  const adds = f.calls.filter(c => c.method === 'addToCart');
+  assert.equal(adds.length, 1);
+  assert.deepEqual({ ...adds[0].args.apps[0] }, { appid: '440', name: 'Test game' });
+  assert.equal(button().textContent, 'В корзине FST');
+  assert.equal(button().disabled, true);
+  assert.equal(f.host.querySelector('button').disabled, false);
+  await f.navigate('/app/620/');
+  assert.equal(button().disabled, false);
+  await f.navigate('/app/440/');
+  assert.equal(button().disabled, true);
+  await f.refresh(null, { cart: [] });
+  assert.equal(button().disabled, false);
+  assert.equal(f.calls.some(c => c.method.startsWith('install')), false);
+});
+
+test('cart queues only missing unique bundle members and reports errors locally', async () => {
+  const f = await fixture({ installed: ['10'], cart: ['20'] });
+  const button = f.host.querySelector('[data-fst-cart]');
+  const pending = button.listeners.click();
+  await f.flush(); await pending;
+  assert.deepEqual(Array.from(f.calls.find(c => c.method === 'addToCart').args.apps, a => a.appid), ['30']);
+  assert.equal(button.disabled, true);
+  const old = await fixture({ pathname: '/app/440/' });
+  assert.equal(old.host.querySelector('[data-fst-cart]').hidden, true);
+  const full = await fixture({ cart: [], cartError: 'Cart full' });
+  const attempt = full.host.querySelector('[data-fst-cart]').listeners.click();
+  await full.flush(); await attempt;
+  assert.equal(full.host.querySelector('[data-fst-message]').textContent, 'Cart full');
+  assert.equal(full.host.querySelector('button').disabled, false);
+  await full.navigate('/app/440/');
+  assert.equal(full.host.querySelector('[data-fst-message]').hidden, true);
+});

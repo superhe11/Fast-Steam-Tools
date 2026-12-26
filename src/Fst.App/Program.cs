@@ -147,7 +147,7 @@ internal static class Program
                 var injector = new CdpInjector(jobs);
                 var output = Path.Combine(Settings.DataRoot, "ui-preview", L.Language);
                 Directory.CreateDirectory(output);
-                using var preview = new SettingsForm(settings, injector, session, () => { });
+                using var preview = new SettingsForm(settings, injector, session, jobs, () => { });
                 preview.Shown += async (_, _) =>
                 {
                     using (var picture = new Bitmap(preview.Width, preview.Height))
@@ -285,6 +285,7 @@ internal static class Startup
 
 internal sealed class TrayContext : ApplicationContext
 {
+    private readonly JobService jobs;
     private readonly FamilyModuleService familyModule;
     private readonly NotifyIcon tray;
     private readonly CancellationTokenSource cancellation = new();
@@ -331,11 +332,10 @@ internal sealed class TrayContext : ApplicationContext
         trayMenu = new TrayMenu(menu);
         tray = new NotifyIcon { Text = "", Icon = AppIcon.Load(), Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button is MouseButtons.Left or MouseButtons.Right) trayMenu.Show(); };
-        JobService jobs = null!;
         jobs = new JobService(settings, session, Notify, () => dispatcher.BeginInvoke(ShowConnection), text => dispatcher.BeginInvoke(() =>
         {
             if (batchForm is null || batchForm.IsDisposed)
-                batchForm = new BatchStatusForm(jobs.CancelBatch);
+                batchForm = new BatchStatusForm(jobs!.CancelBatch);
             batchForm.ShowResult(text);
         }));
         menu.Items.Add("Exit", null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
@@ -447,7 +447,7 @@ internal sealed class TrayContext : ApplicationContext
     private void ShowSettings()
     {
         if (form is null || form.IsDisposed)
-            form = new SettingsForm(settings, injector, session, ShowConnection, news, ShowNews, familyModule);
+            form = new SettingsForm(settings, injector, session, jobs, ShowConnection, news, ShowNews, familyModule);
         form.Show();
         form.Activate();
         if (batchForm is { IsDisposed: false })

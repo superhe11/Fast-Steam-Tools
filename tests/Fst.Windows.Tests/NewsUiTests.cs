@@ -62,9 +62,10 @@ internal static class NewsUiTests
                 Localization.Language = language;
                 var settings = new Settings { SteamRoot = root, LuaDirectory = Path.Combine(root, "lua"), DepotDirectory = Path.Combine(root, "depotcache") };
                 var session = new RyuuSession(loadSaved: false);
-                var injector = new CdpInjector(new JobService(settings, session, _ => { }, () => { }));
+                var jobs = new JobService(settings, session, _ => { }, () => { });
+                var injector = new CdpInjector(jobs);
                 var openedNews = false;
-                using (var home = new SettingsForm(settings, injector, session, () => { }, news, () => openedNews = true))
+                using (var home = new SettingsForm(settings, injector, session, jobs, () => { }, news, () => openedNews = true))
                 {
                     home.Show();
                     home.PerformLayout();
@@ -74,6 +75,13 @@ internal static class NewsUiTests
                         "Windows home shows the active incident and new version without opening news: " + language);
                     check(highlights.Bottom < content.Top && content.Bottom <= home.ClientSize.Height && content.AutoScroll && content.Height > 0,
                         "Windows home alerts remain fixed above scrollable controls: " + language);
+                    var cartButton = content.Controls.OfType<Button>().Single(b => b.Text == Localization.F("Cart ({0})", jobs.Cart.Ids.Length));
+                    cartButton.PerformClick();
+                    cartButton.PerformClick();
+                    var cart = home.OwnedForms.OfType<CartForm>().Single();
+                    check(cart.Visible && cart.Controls.OfType<Button>().Any(b => b.Text == Localization.T("Remove from cart")),
+                        "Windows home opens the localized cart: " + language);
+                    cart.Close();
                     highlights.Controls[0].Controls.OfType<Button>().Single().PerformClick();
                     check(openedNews, "Windows home incident opens full details: " + language);
                     home.Close();

@@ -42,7 +42,7 @@ public sealed partial class DesktopApp : Application
             return;
         lifetime = desktop;
         lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-batch" or "--preview-settings" or "--preview-news" or "--preview-window-drag") == true;
+        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-cart" or "--preview-batch" or "--preview-settings" or "--preview-news" or "--preview-window-drag") == true;
         settings = Settings.Load();
         L.Reload(Path.Combine(AppContext.BaseDirectory, "locales"), Path.Combine(Settings.DataRoot, "locales"));
         L.Language = desktop.Args?.Contains("--preview-en") == true ? "en" : settings.Language;
@@ -81,10 +81,21 @@ public sealed partial class DesktopApp : Application
         tray.Clicked += (_, _) => ShowMain();
         TrayIcon.SetIcons(this, new TrayIcons { tray });
         UpdateTray();
-        L.Changed += () => Dispatcher.UIThread.Post(() => { settings.Language = L.Language; settings.Save(); JobService.RefreshLogLanguage(); RebuildMain(); UpdateTray(); RenderNews(); });
+        L.Changed += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (exiting)
+                return;
+            settings.Language = L.Language;
+            settings.Save();
+            JobService.RefreshLogLanguage();
+            RebuildMain();
+            UpdateTray();
+            RenderNews();
+        });
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         timer.Tick += (_, _) =>
         {
+            MonitorComponents();
             UpdateMain();
             UpdateNews();
             var activate = Path.Combine(Settings.DataRoot, "activate");
@@ -156,9 +167,13 @@ public sealed partial class DesktopApp : Application
                 PreviewNotification();
                 return;
             }
-            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)main.Width, (int)main.Height), new Vector(96, 96));
-            bitmap.Render(main);
-            bitmap.Save(Path.Combine(Settings.DataRoot, "linux-main.png"));
+            if (desktop.Args?.Contains("--preview-cart") == true)
+                OpenCart();
+            var target = cartWindow ?? main;
+            target.UpdateLayout();
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)target.Width, (int)target.Height), new Vector(96, 96));
+            bitmap.Render(target);
+            bitmap.Save(Path.Combine(Settings.DataRoot, cartWindow == null ? "linux-main.png" : "linux-cart.png"));
             Console.WriteLine("PASS Linux desktop rendered");
             exiting = true;
             lifetime.Shutdown();
@@ -268,7 +283,8 @@ public sealed partial class DesktopApp : Application
         ToolTip.SetTip(restart, L.T("Steam will be closed before adding a game."));
         restart.IsCheckedChanged += (_, _) => { settings.RestartAfterInstall = restart.IsChecked == true; settings.Save(); };
         newsButton = Button("News and updates", OpenNews);
-        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"), newsButton);
+        cartButton = Button("Cart", OpenCart);
+        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"), Row(cartButton, newsButton, "*,*"));
         mainNews = new StackPanel { Name = "MainNews", Spacing = 10, IsVisible = false };
         mainNewsKey = null;
         var home = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 0 };
@@ -308,16 +324,21 @@ public sealed partial class DesktopApp : Application
         };
         languages.SelectionChanged += (_, _) => { if (languages.SelectedItem is LanguageInfo locale) L.Language = locale.Code; };
         var back = Button("Back", () => { preferencesOpen = false; RebuildMain(); });
-        window.Content = Frame(window, Stack(Row(Text("Settings", 22), back, "*,120"), Card(Row(Text("Language", 15), languages, "*,260"))));
+        window.Content = Frame(window, Stack(Row(Text("Settings", 22), back, "*,120"), Card(Row(Text("Language", 15), languages, "*,260")), ComponentSettings()));
     }
     private void UpdateMain()
     {
+        RenderComponents();
         if (!preferencesOpen)
         {
+            cartButton.Content = L.F("Cart ({0})", jobs.Cart.Count);
             account.Text = session.Connected ? (string.IsNullOrWhiteSpace(session.Username) ? L.T("Ryuu connected") : session.Username) : L.T("Connect Ryuu");
             steam.Text = L.T(injector.Connected ? "Steam connected" : "Waiting for Steam");
             backend.Text = !File.Exists(settings.SlsLibrary) ? L.T("Install SLSsteam and select SLSsteam.so in Folders.") : !File.Exists(settings.LumaLibrary) ? L.T("Install lumalinux and select liblumalinux.so in Folders.") : !File.Exists(LumaBackend.FindTool(settings)) ? L.T("steamidra_lite.py was not found. Update lumalinux or select the tool in Folders.") : "";
+            if (health is { Message.Length: > 0 })
+                backend.Text = string.IsNullOrEmpty(backend.Text) ? health.Message : backend.Text + "\n" + health.Message;
             backend.IsVisible = !string.IsNullOrEmpty(backend.Text);
+            backend.Foreground = Brush.Parse("#ffac91");
         }
         UpdateBatchWindow();
     }
@@ -473,6 +494,9 @@ public sealed partial class DesktopApp : Application
                     Check(preferencesOpen && L.Language == code && saved.RootElement.GetProperty("Language").GetString() == code && picker.SelectedItem is LanguageInfo selected && selected.Code == code,
                         "language selection is saved without leaving settings: " + code);
                 Check(window.GetLogicalDescendants().OfType<TextBlock>().Any(text => text.Text == L.T("Language")), "settings labels follow the selected language: " + code);
+                Check(updateComponents != null && Equals(updateComponents.Content, L.T("Update components")) && updateComponents.Bounds.Height > 0
+                    && updateComponents.TranslatePoint(new Point(0, updateComponents.Bounds.Height), window)?.Y <= window.Height,
+                    "component update control fits the settings page: " + code);
                 CheckButtonAlignment();
                 Save("linux-settings-" + code + ".png");
                 Click(FindButton("Back"));
@@ -693,7 +717,7 @@ public sealed partial class DesktopApp : Application
                 if (!File.Exists(so) || Path.GetFileName(so) != "SLSsteam.so")
                     throw new IOException(L.T("Select SLSsteam.so."));
                 var lumaPath = Path.GetFullPath(luma.Text ?? "");
-                if (!File.Exists(lumaPath) || Path.GetFileName(lumaPath) != "liblumalinux.so")
+                if (!File.Exists(lumaPath) || Path.GetFileName(lumaPath) is not ("liblumalinux.so" or "liblumalinux-x86_64.so"))
                     throw new IOException(L.T("Select liblumalinux.so."));
                 var toolPath = Path.GetFullPath(tool.Text ?? "");
                 if (!File.Exists(toolPath))
