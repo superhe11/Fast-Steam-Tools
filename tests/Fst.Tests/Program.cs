@@ -10,6 +10,7 @@ var passed = 0;
 void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
 await AppNewsTests.RunAsync(testRoot, Check);
 await CartTests.Run(testRoot, Check);
+await MaintenanceTests.Run(testRoot, Check);
 using (var englishStream = typeof(Localization).Assembly.GetManifestResourceStream("Fst.Core.Locales.en.json")!)
 using (var englishCatalog = JsonDocument.Parse(englishStream))
 {

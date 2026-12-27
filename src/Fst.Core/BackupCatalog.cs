@@ -1,0 +1,155 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using L = Fst.Core.Localization;
+
+namespace Fst.Core;
+
+public sealed record BackupFile(string Target, [property: System.Text.Json.Serialization.JsonRequired] string? Backup);
+public sealed record BackupPoint(string DirectoryPath, DateTime Created, BackupFile[] Files)
+{
+    public override string ToString()
+    {
+        var ids = Files.Where(f => f.Target.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
+            .Select(f => Path.GetFileNameWithoutExtension(f.Target)).Distinct().Take(3);
+        return $"{Created:yyyy-MM-dd HH:mm:ss}   {L.F("Files: {0}", Files.Length)}   {string.Join(", ", ids)}";
+    }
+    public string Preview => string.Join(Environment.NewLine, Files.Select(f =>
+        (f.Backup == null ? L.T("Remove") : L.T("Restore")) + "  " + f.Target));
+}
+
+// restore.json is a description, never an authorization to write arbitrary paths.
+public sealed class BackupCatalog(string root, string[] luaDirs, string[] depotDirs, string[] extraFiles, Action requireStopped, string[]? steamApps = null)
+{
+    private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static InvalidDataException Invalid() => new(L.T("Backup is incomplete or does not match your current folders."));
+    public int Unavailable
+    {
+        get; private set;
+    }
+
+    private static string Checked(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !Paths.Equals(Path.GetFullPath(path), path))
+            throw Invalid();
+        for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+            if (new FileInfo(p).LinkTarget != null || ((File.Exists(p) || Directory.Exists(p)) && File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint)))
+                throw Invalid();
+        return path;
+    }
+
+    private bool Allowed(string file)
+    {
+        var dir = Path.GetDirectoryName(file);
+        var name = Path.GetFileName(file);
+        return luaDirs.Contains(dir, Paths) && Regex.IsMatch(name, @"\A[0-9]+\.lua\z")
+            || depotDirs.Contains(dir, Paths) && Regex.IsMatch(name, @"\A[0-9]+_[0-9]+\.manifest\z")
+            || steamApps?.Contains(dir, Paths) == true && Regex.IsMatch(name, @"\Aappmanifest_[0-9]+\.acf\z")
+            || extraFiles.Contains(file, Paths);
+    }
+
+    private BackupPoint Read(string folder)
+    {
+        if (!Paths.Equals(Path.GetDirectoryName(Checked(folder)), root))
+            throw Invalid();
+        var plan = new FileInfo(Checked(Path.Combine(folder, "restore.json")));
+        if (!plan.Exists || plan.Length > 4 * 1024 * 1024)
+            throw Invalid();
+        var files = JsonSerializer.Deserialize<BackupFile[]>(File.ReadAllBytes(plan.FullName), Json);
+        if (files == null || files.Length is 0 or > 10000)
+            throw Invalid();
+        var seen = new HashSet<string>(Paths);
+        foreach (var f in files)
+        {
+            if (f == null || !Allowed(Checked(f.Target)) || !seen.Add(f.Target) || Directory.Exists(f.Target))
+                throw Invalid();
+            if (f.Backup != null && (!Paths.Equals(Path.GetDirectoryName(Checked(f.Backup)), folder)
+                || !Regex.IsMatch(Path.GetFileName(f.Backup), @"\A[0-9]+\.[a-zA-Z0-9]+\z") || !File.Exists(f.Backup)))
+                throw Invalid();
+        }
+        return new(folder, plan.LastWriteTime, files);
+    }
+
+    public BackupPoint[] List()
+    {
+        Unavailable = 0;
+        var points = new List<BackupPoint>();
+        if (Directory.Exists(Checked(root)))
+            foreach (var folder in Directory.EnumerateDirectories(root))
+                try
+                {
+                    points.Add(Read(folder));
+                }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+                {
+                    Unavailable++;
+                }
+        return points.OrderByDescending(p => p.Created).ToArray();
+    }
+
+    public string Restore(BackupPoint selected)
+    {
+        requireStopped();
+        var point = Read(selected.DirectoryPath);
+        if (!point.Files.SequenceEqual(selected.Files))
+            throw Invalid();
+        var undo = Path.Combine(root, "undo-" + Guid.NewGuid().ToString("N"));
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(undo);
+        else
+            Directory.CreateDirectory(undo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var before = new List<BackupFile>();
+        foreach (var file in point.Files)
+        {
+            var copy = File.Exists(file.Target) ? Path.Combine(undo, before.Count + ".bak") : null;
+            if (copy != null)
+                File.Copy(file.Target, copy);
+            before.Add(new(file.Target, copy));
+        }
+        File.WriteAllBytes(Path.Combine(undo, "restore.json"), JsonSerializer.SerializeToUtf8Bytes(before, Json));
+        var written = 0;
+        try
+        {
+            foreach (var file in point.Files)
+            {
+                requireStopped();
+                Write(file);
+                written++;
+            }
+        }
+        catch (Exception failure)
+        {
+            var errors = new List<Exception>();
+            while (written > 0)
+                try
+                {
+                    Write(before[--written]);
+                }
+                catch (Exception e) { errors.Add(e); }
+            if (errors.Count > 0)
+                throw new IOException(L.F("Rollback was incomplete. Backup and diagnostics: {0}", undo), new AggregateException(errors.Prepend(failure)));
+            throw;
+        }
+        return undo;
+    }
+
+    private static void Write(BackupFile file)
+    {
+        var target = Checked(file.Target);
+        if (file.Backup == null)
+        {
+            File.Delete(target);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var temp = target + ".fst-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.Copy(Checked(file.Backup), temp);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(temp, target, true);
+        }
+        finally { File.Delete(temp); }
+    }
+}

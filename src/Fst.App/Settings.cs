@@ -11,6 +11,10 @@ public sealed class Settings
     public string LuaDirectory { get; set; } = "";
     public string DepotDirectory { get; set; } = "";
     public bool AutoUpdate { get; set; } = true;
+    public bool AutoUpdateComponents
+    {
+        get; set;
+    }
     public bool MirrorManifests { get; set; } = true;
     public bool RestartAfterInstall { get; set; } = true;
     public bool FamilyCompatibilityEnabled
@@ -75,6 +79,7 @@ public sealed class Settings
             LuaDirectory,
             DepotDirectory,
             AutoUpdate,
+            AutoUpdateComponents,
             MirrorManifests,
             RestartAfterInstall,
             FamilyCompatibilityEnabled,

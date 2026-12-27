@@ -82,6 +82,22 @@ internal static class NewsUiTests
                     check(cart.Visible && cart.Controls.OfType<Button>().Any(b => b.Text == Localization.T("Remove from cart")),
                         "Windows home opens the localized cart: " + language);
                     cart.Close();
+                    var service = home.Controls.OfType<Button>().Single(b => b.Name == "Maintenance");
+                    service.PerformClick();
+                    service.PerformClick();
+                    var maintenance = home.OwnedForms.OfType<MaintenanceForm>().Single();
+                    check(maintenance.Visible && maintenance.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Label>()).Count(l => l.Text.Length > 0) >= 10
+                        && maintenance.Controls.OfType<Button>().Any(b => b.Text == Localization.T("Backups"))
+                        && maintenance.Controls.OfType<Button>().Any(b => b.Text == Localization.T("Update FST"))
+                        && maintenance.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>()).Any(b => b.Text == Localization.T("Reinstall")),
+                        "Windows home opens localized maintenance, components and backup controls: " + language);
+                    if (Environment.GetEnvironmentVariable("FST_MAINTENANCE_PREVIEW") is { } preview)
+                    {
+                        using var bitmap = new Bitmap(maintenance.Width, maintenance.Height);
+                        maintenance.DrawToBitmap(bitmap, maintenance.ClientRectangle);
+                        bitmap.Save(Path.Combine(preview, language + ".png"));
+                    }
+                    maintenance.Close();
                     highlights.Controls[0].Controls.OfType<Button>().Single().PerformClick();
                     check(openedNews, "Windows home incident opens full details: " + language);
                     home.Close();

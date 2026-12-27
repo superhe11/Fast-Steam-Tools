@@ -7,6 +7,7 @@ namespace Fst.App;
 internal sealed class NewsForm : FstWindow
 {
     private readonly AppNewsService news;
+    private readonly Action? update;
     private readonly CancellationToken stopping;
     private readonly FlowLayoutPanel cards;
     private readonly Label status;
@@ -14,9 +15,10 @@ internal sealed class NewsForm : FstWindow
     private bool checking;
     private string? viewKey;
 
-    public NewsForm(AppNewsService news, CancellationToken stopping) : base("Fast Steam Tools", new Size(660, 620))
+    public NewsForm(AppNewsService news, CancellationToken stopping, Action? update = null) : base("Fast Steam Tools", new Size(660, 620))
     {
         this.news = news;
+        this.update = update;
         this.stopping = stopping;
         Controls.Add(UiTheme.Label("News and updates", new Rectangle(20, 64, 620, 32), 18, bold: true));
         cards = new FlowLayoutPanel { Bounds = new Rectangle(20, 112, 620, 376), AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = UiTheme.Background };
@@ -74,14 +76,21 @@ internal sealed class NewsForm : FstWindow
             title.MaximumSize = new Size(558, 0);
             title.ForeColor = item.Severity == "critical" ? Color.FromArgb(255, 139, 139) : item.Severity == "warning" ? Color.FromArgb(237, 197, 118) : UiTheme.Ink;
             card.Controls.Add(title);
-            var body = UiTheme.Label(item.Body, new Rectangle(18, title.Bottom + 12, 558, 0));
+            var body = UiTheme.Label(item.IsUpdate && update != null ? "FST will restart after the update." : item.Body, new Rectangle(18, title.Bottom + 12, 558, 0));
             body.AutoSize = true;
             body.MaximumSize = new Size(558, 0);
             card.Controls.Add(body);
             card.Height = body.Bottom + 18;
             if (item.Url is not null)
             {
-                var details = UiTheme.Button("Details", new Rectangle(18, body.Bottom + 14, 558, 36));
+                if (item.IsUpdate && update != null)
+                {
+                    var install = UiTheme.Button("Update FST", new Rectangle(18, body.Bottom + 14, 272, 36), true);
+                    install.Click += (_, _) => update();
+                    card.Controls.Add(install);
+                }
+                var details = UiTheme.Button("Details", item.IsUpdate && update != null
+                    ? new Rectangle(304, body.Bottom + 14, 272, 36) : new Rectangle(18, body.Bottom + 14, 558, 36));
                 details.Click += (_, _) =>
                 {
                     try

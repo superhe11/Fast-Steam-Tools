@@ -338,7 +338,7 @@ internal sealed class TrayContext : ApplicationContext
                 batchForm = new BatchStatusForm(jobs!.CancelBatch);
             batchForm.ShowResult(text);
         }));
-        menu.Items.Add("Exit", null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
+        menu.Items.Add("Exit", null, (_, _) => { if (SteamControl.DowngradeActive) Notify(L.T("Steam rollback in progress. Please wait.")); else if (jobs.IsBusy || SteamControl.Busy) Notify(L.T("Wait for the installation to finish.")); else ExitThread(); });
         foreach (ToolStripItem item in menu.Items)
             item.Tag = item.Text;
         TranslateMenu();
@@ -350,8 +350,18 @@ internal sealed class TrayContext : ApplicationContext
         }
         injector = new CdpInjector(jobs);
         _ = Task.Run(async () => { try { await injector.RunAsync(cancellation.Token); } catch (OperationCanceledException) { } catch (Exception e) { JobService.Log("Store UI injection failed: {0}", e.Message); } });
+        var nextComponents = DateTime.UtcNow.AddMinutes(1);
         timer.Tick += (_, _) =>
         {
+            if (settings.AutoUpdateComponents && DateTime.UtcNow >= nextComponents && !SteamControl.Busy)
+            {
+                nextComponents = DateTime.UtcNow.AddMinutes(1);
+                if (!Maintenance.SteamRunning())
+                {
+                    nextComponents = DateTime.UtcNow.AddHours(6);
+                    _ = Maintenance.Automatic(settings, cancellation.Token, Notify);
+                }
+            }
             var items = news.Items(L.Language);
             var fresh = items.Count(item => item.Unread && notifiedNews.Add(item.Id));
             if (fresh > 0)
@@ -466,7 +476,7 @@ internal sealed class TrayContext : ApplicationContext
     private void ShowNews()
     {
         if (newsForm is null || newsForm.IsDisposed)
-            newsForm = new NewsForm(news, cancellation.Token);
+            newsForm = new NewsForm(news, cancellation.Token, () => { ShowSettings(); form!.OpenMaintenance(true); });
         newsForm.Show();
         newsForm.Activate();
     }

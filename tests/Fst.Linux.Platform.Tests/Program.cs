@@ -483,6 +483,25 @@ try
         }
     }
 
+    var restoreSettings = new Settings { SteamRoot = Path.Combine(sandbox, "restore-library"), LumaKeys = Path.Combine(sandbox, "restore-keys.txt") };
+    var restoredLua = Path.Combine(restoreSettings.LuaDirectory, "123.lua");
+    Directory.CreateDirectory(restoreSettings.LuaDirectory);
+    File.WriteAllText(restoredLua, "previous");
+    var linuxPoint = SlsBackend.CommitFiles(new()
+    {
+        [restoredLua] = Bytes("current"),
+        [restoreSettings.LumaKeys] = Bytes("keys")
+    });
+    var history = LinuxBackups.Create(restoreSettings);
+    var selectedPoint = history.List().Single(p => p.DirectoryPath == linuxPoint);
+    Check(selectedPoint.Files.Length == 2, "Linux history reads the deployed restore.json format");
+    if (!SteamControl.SteamRunning())
+    {
+        var undoPath = history.Restore(selectedPoint);
+        Check(File.ReadAllText(restoredLua) == "previous" && !File.Exists(restoreSettings.LumaKeys), "Linux restore handles replacement and removal together");
+        history.Restore(history.List().Single(p => p.DirectoryPath == undoPath));
+        Check(File.ReadAllText(restoredLua) == "current" && File.ReadAllText(restoreSettings.LumaKeys) == "keys", "Linux undo restores both original targets");
+    }
     var manual = new string('d', 64);
     var original = "\"InstallConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"depots\" { \"441\" { // a } in a comment\n\"Other\" \"escaped \\\" } quote\" \"DecryptionKey\" \"" + new string('a', 64) + "\" } } } } } }\n\"other\" { \"441\" { \"DecryptionKey\" \"keep\" } } [$LINUX]";
     var updated = VdfDepotKeys.ApplyOverrides(original, new Dictionary<string, string> { ["441"] = manual });

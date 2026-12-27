@@ -259,7 +259,7 @@ public static class LuaLoader
             : Regex.IsMatch(entry.Key, @"^0x[0-9A-Fa-f]{1,8}$") && new[] { "rva", "sig" }.Any(key => table.TryGetValue(key, out var field) && field is string s && !string.IsNullOrWhiteSpace(s))));
     }
 
-    public static async Task<string[]> DownloadAndInstallAsync(string steamRoot, string tempDirectory, string stateFile, HttpClient? httpClient = null, CancellationToken ct = default)
+    public static async Task<string[]> DownloadAndInstallAsync(string steamRoot, string tempDirectory, string stateFile, HttpClient? httpClient = null, CancellationToken ct = default, bool reinstall = false, Action? beforeInstall = null)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
@@ -285,7 +285,8 @@ public static class LuaLoader
                     throw new InvalidDataException("The BetterSteamTools archive is too large.");
             }
             // Install verifies the archive before reading its payload or modifying Steam.
-            return Install(archive, steamRoot, stateFile, backupRoot: Path.Combine(tempDirectory, "backups"));
+            beforeInstall?.Invoke();
+            return Install(archive, steamRoot, stateFile, backupRoot: Path.Combine(tempDirectory, "backups"), reinstall: reinstall);
         }
         finally
         {
@@ -299,7 +300,7 @@ public static class LuaLoader
         }
     }
 
-    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version, string? backupRoot = null)
+    public static string[] Install(string archive, string steamRoot, string stateFile, string expectedSha256 = ArchiveSha256, string version = Version, string? backupRoot = null, bool reinstall = false)
     {
         if (!File.Exists(Path.Combine(steamRoot, "steam.exe")))
             throw new FileNotFoundException("steam.exe was not found.");
@@ -325,7 +326,9 @@ public static class LuaLoader
         var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var changes = new List<(string Path, string? Old)>();
         var oldState = File.Exists(stateFile) ? File.ReadAllBytes(stateFile) : null;
-        if (backupRoot != null && NeedsInstall(steamRoot, stateFile) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
+        if (reinstall && Find(steamRoot) != null && (state == null || ForeignLoader(steamRoot, state)))
+            throw new InvalidOperationException("External or modified loader. Manage it separately.");
+        if (backupRoot != null && (reinstall || NeedsInstall(steamRoot, stateFile)) && Files.Any(name => File.Exists(Path.Combine(steamRoot, name))))
         {
             backupRoot = Path.Combine(backupRoot, "loader-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(backupRoot);
@@ -345,7 +348,7 @@ public static class LuaLoader
                     // Only files FST wrote earlier and nobody changed since are upgraded; other DLLs belong to another loader or the user.
                     if (state == null || !Owned(state, file.Path))
                         continue;
-                    if (state.Version == version && state.Source == Source)
+                    if (!reinstall && state.Version == version && state.Source == Source)
                     {
                         owned[file.Name] = state.Files[file.Name];
                         continue;
@@ -453,11 +456,18 @@ public static class LuaLoader
         finally { if (httpClient == null) client.Dispose(); }
     }
 
+    public static string? ManagedVersion(string steamRoot, string stateFile)
+    {
+        var state = ReadState(stateFile);
+        return state != null && Find(steamRoot) != null && !ForeignLoader(steamRoot, state) ? state.Version : null;
+    }
+
     private static LoaderState? ReadState(string stateFile)
     {
         try
         {
-            return File.Exists(stateFile) ? JsonSerializer.Deserialize<LoaderState>(File.ReadAllText(stateFile)) : null;
+            var state = File.Exists(stateFile) ? JsonSerializer.Deserialize<LoaderState>(File.ReadAllText(stateFile)) : null;
+            return state is { Files: not null, Version.Length: > 0 } ? state : null;
         }
         catch (JsonException) { return null; }
     }

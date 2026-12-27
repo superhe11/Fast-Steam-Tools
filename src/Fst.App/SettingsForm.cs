@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Fst.Core;
 namespace Fst.App;
 
@@ -7,6 +6,7 @@ internal sealed class SettingsForm : FstWindow
     private readonly JobService jobs;
     private readonly FstButton cartButton;
     private CartForm? cartForm;
+    private MaintenanceForm? maintenance;
     private readonly Settings settings;
     private readonly CdpInjector injector;
     private readonly RyuuSession session;
@@ -30,6 +30,11 @@ internal sealed class SettingsForm : FstWindow
         this.session = session;
         this.news = news;
         this.openNews = openNews;
+        var tools = UiTheme.Button("Maintenance", new Rectangle(292, 12, 208, 28));
+        tools.Name = "Maintenance";
+        tools.Click += (_, _) => OpenMaintenance();
+        Controls.Add(tools);
+        tools.BringToFront();
         var ryuu = UiTheme.Card(new Rectangle(20, 68, 620, 104));
         Controls.Add(ryuu);
         ryuuTitle = UiTheme.Label("Ryuu", new Rectangle(18, 16, 370, 31), 18, bold: true);
@@ -163,6 +168,17 @@ internal sealed class SettingsForm : FstWindow
         }
         RefreshStatus();
     }
+    internal void OpenMaintenance(bool update = false)
+    {
+        if (maintenance is null || maintenance.IsDisposed)
+        {
+            maintenance = new MaintenanceForm(settings, injector, session, familyModule, connectButton.PerformClick);
+            maintenance.Show(this);
+        }
+        maintenance.Activate();
+        if (update)
+            maintenance.UpdateFst();
+    }
     public void RefreshStatus()
     {
         refreshingFamilyMode = true;
@@ -212,7 +228,7 @@ internal sealed class SettingsForm : FstWindow
         return blocked ? "Steam updates are disabled by FST" : family;
     }
 
-    private static string FamilyModuleStatus(string? state)
+    internal static string FamilyModuleStatus(string? state)
     {
         if (state == "active")
             return L.T("Family module active");
@@ -259,12 +275,12 @@ internal sealed class SettingsForm : FstWindow
             var title = UiTheme.Label(item.Title, new Rectangle(12, 10, 434, 24), 12, bold: true);
             title.ForeColor = accent;
             title.AutoEllipsis = true;
-            var body = UiTheme.Label(item.IsUpdate ? "A new version is available. Open the release page to download it." : item.Body, new Rectangle(12, 39, 434, 42), 9);
+            var body = UiTheme.Label(item.IsUpdate ? "FST will restart after the update." : item.Body, new Rectangle(12, 39, 434, 42), 9);
             body.AutoEllipsis = true;
             card.Controls.Add(title);
             card.Controls.Add(body);
             card.Controls.Add(new Panel { BackColor = accent, Bounds = new Rectangle(0, 0, 4, 94) });
-            var action = UiTheme.Button(item.IsUpdate ? "Download" : "Details", new Rectangle(460, 28, 146, 38));
+            var action = UiTheme.Button(item.IsUpdate ? "Update" : "Details", new Rectangle(460, 28, 146, 38));
             action.Click += (_, _) =>
             {
                 if (!item.IsUpdate || item.Url is null)
@@ -272,11 +288,7 @@ internal sealed class SettingsForm : FstWindow
                     openNews?.Invoke();
                     return;
                 }
-                try
-                {
-                    Process.Start(new ProcessStartInfo(item.Url) { UseShellExecute = true });
-                }
-                catch (Exception e) { MessageBox.Show(this, L.T(e.Message), "FST", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                OpenMaintenance(true);
             };
             card.Controls.Add(action);
             mainNews.Controls.Add(card);

@@ -11,6 +11,19 @@ internal static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length == 2 && args[0] == "--update-user" && int.TryParse(args[1], out var pid))
+        {
+            try
+            {
+                UpdateUser(pid);
+            }
+            catch (Exception e)
+            {
+                Environment.ExitCode = 1;
+                MessageBox.Show(e.Message, "FST", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return;
+        }
         if (args.Length == 2 && args[0] == "--verify-payload")
         {
             try
@@ -21,6 +34,30 @@ internal static class Program
             return;
         }
         Application.Run(new SetupForm());
+    }
+
+    private static void UpdateUser(int pid)
+    {
+        var bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FST", "bin");
+        var destination = Path.Combine(bin, "FST.exe");
+        var pending = Path.Combine(bin, $"FST-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            Extract(pending);
+            try
+            {
+                using var owner = Process.GetProcessById(pid);
+                if (!owner.WaitForExit(60000))
+                    throw new IOException(L.T("Wait for the installation to finish."));
+            }
+            catch (ArgumentException) { } // Already exited.
+            Fst.Core.FstUpdate.ReplaceAndStart(pending, destination, () =>
+            {
+                using var next = Process.Start(new ProcessStartInfo(destination, "--show") { WorkingDirectory = bin })
+                    ?? throw new IOException(L.T("Could not open FST: "));
+            });
+        }
+        finally { File.Delete(pending); }
     }
 
     internal static void Extract(string path)
