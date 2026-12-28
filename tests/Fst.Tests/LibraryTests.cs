@@ -69,7 +69,7 @@ internal static class LibraryTests
         var cart = new InstallCart(home);
         var path = Path.Combine(home, "appids.txt");
         File.WriteAllText(path, "440\r\n100,100;200");
-        check(view.Import(path, cart) == 2 && view.Import(path, cart) == 0 && new InstallCart(home).Ids.SequenceEqual(["100", "200"]),
+        check(view.Import(path, cart, [lua]) == 2 && view.Import(path, cart, [lua]) == 0 && new InstallCart(home).Ids.SequenceEqual(["100", "200"]),
             "import queues only absent AppIDs once without installing");
         foreach (var text in new[] { "300 0", "300 ../400", "300 4294967296", string.Join(' ', Enumerable.Range(500, 200)) })
         {
@@ -94,6 +94,52 @@ internal static class LibraryTests
         offline.Reload(home, [local]);
         check(offline.Games[0].Name == "Test" && File.Exists(offline.Games[0].Cover) && offline.Games[1].Title == "AppID 124",
             "cached names and covers work offline and failed metadata keeps AppID visible");
+        var initialLanguage = Localization.Language;
+        try
+        {
+            Localization.Language = initialLanguage == "en" ? "ru" : "en";
+            offline.Reload(home, [local]);
+            offline.Filter("");
+            check(offline.Games[0].Name.Length == 0 && File.Exists(offline.Games[0].Cover), "language switch keeps covers but drops stale localized titles");
+            await offline.LoadDetailsAsync(() => { }, default, new Store("Localized"));
+            check(offline.Games[0].Name == "Localized", "fetch title in new language");
+        }
+        finally { Localization.Language = initialLanguage; }
+        offline.Reload(home, [local]);
+        offline.Filter("");
+        check(offline.Games[0].Name == "Test", "switching back restores the original cached title");
+
+        var damaged = Directory.CreateDirectory(Path.Combine(home, "damaged")).FullName;
+        var preferences = Path.Combine(damaged, "library.json");
+        foreach (var invalid in new[] { "{", "null", """{"Favorites":[],"Collections":{"Games":null}}""" })
+        {
+            File.WriteAllText(preferences, invalid);
+            var recovered = new LibraryView(damaged);
+            recovered.Reload(home, [local]);
+            recovered.Filter("");
+            check(recovered.Visible.Length == 2 && recovered.Groups.Warning != null && !File.Exists(preferences) &&
+                Directory.EnumerateFiles(damaged, "library.corrupt-*.json").Any(f => File.ReadAllText(f) == invalid && recovered.Groups.Warning.Contains(f)),
+                "invalid preferences are preserved and do not hide games");
+            recovered.ToggleFavorite("123");
+            check(new LibraryGroups(damaged).Contains(null, "123"), "favorites can be saved after recovery");
+        }
+
+        var pending = Directory.CreateDirectory(Path.Combine(home, "pending")).FullName;
+        foreach (var id in Enumerable.Range(800, 8))
+            File.WriteAllText(Path.Combine(pending, id + ".lua"), "");
+        var loading = new LibraryView(pending);
+        loading.Reload(home, [pending]);
+        loading.Filter("");
+        var slow = new DelayedStore();
+        var loadingTask = loading.LoadDetailsAsync(() => { }, default, slow);
+        File.WriteAllText(Path.Combine(pending, "808.lua"), "");
+        File.WriteAllText(path, "808 809");
+        var waitingCart = new InstallCart(pending);
+        loading.Import(path, waitingCart, [pending]);
+        slow.Resume.SetResult();
+        await loadingTask;
+        check(slow.Requests == 8 && waitingCart.Ids.SequenceEqual(["809"]), "import checks current Lua files without interrupting metadata batches");
+
         offline.Selected.Add("123");
         offline.CreateCollection("Z");
         offline.CreateCollection("A");
@@ -101,7 +147,22 @@ internal static class LibraryTests
         check(offline.Collection == "A" && offline.Visible.Single().Id == "123", "new collection opens at the correct sorted index");
     }
 
-    private sealed class Store : HttpMessageHandler
+    private sealed class DelayedStore : HttpMessageHandler
+    {
+        internal readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Requests;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Interlocked.Increment(ref Requests);
+            await Resume.Task.WaitAsync(token);
+            return new()
+            {
+                Content = new StringContent("{}")
+            };
+        }
+    }
+
+    private sealed class Store(string title = "Test") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -111,7 +172,7 @@ internal static class LibraryTests
                 throw new HttpRequestException("offline");
             return Task.FromResult(new HttpResponseMessage
             {
-                Content = new StringContent("""{"123":{"data":{"name":"Test","header_image":"https://cdn.steamstatic.com/header.jpg"}}}""")
+                Content = new StringContent("""{"123":{"data":{"name":"Test","header_image":"https://cdn.steamstatic.com/header.jpg"}}}""".Replace("Test", title))
             });
         }
     }

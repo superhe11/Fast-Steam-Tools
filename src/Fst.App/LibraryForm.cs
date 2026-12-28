@@ -65,9 +65,16 @@ internal sealed class LibraryForm : FstWindow
             }
         };
         search.TextChanged += (_, _) => { view.Page = 0; Render(); };
-        Shown += (_, _) => { refresh.Select(); Run(Reload); };
-        L.Changed += Render;
-        FormClosed += (_, _) => { L.Changed -= Render; lifetime.Cancel(); tips.Dispose(); };
+        Shown += (_, _) =>
+        {
+            refresh.Select();
+            Run(Reload);
+            if (view.Groups.Warning is { } warning)
+                MessageBox.Show(this, warning, "FST", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        };
+        void LanguageChanged() => Run(Reload);
+        L.Changed += LanguageChanged;
+        FormClosed += (_, _) => { L.Changed -= LanguageChanged; lifetime.Cancel(); tips.Dispose(); };
     }
 
     private FstButton Add(string key, int x, int y, int width, Action action)
@@ -155,8 +162,7 @@ internal sealed class LibraryForm : FstWindow
         using var picker = new OpenFileDialog { Filter = "AppID (*.txt)|*.txt", Title = L.T("Import to cart") };
         if (picker.ShowDialog(this) != DialogResult.OK)
             return;
-        Reload();
-        status.Text = L.F("Added to cart: {0}", view.Import(picker.FileName, cart));
+        status.Text = L.F("Added to cart: {0}", view.Import(picker.FileName, cart, settings.LuaDirectories()));
     }
 
     private void Export()

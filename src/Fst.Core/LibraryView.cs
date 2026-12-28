@@ -79,23 +79,27 @@ public sealed class LibraryView(string directory)
 
     public void ToggleFavorite(string id) => Groups.Set(null, [id], !Groups.Contains(null, id));
     public string Export() => GameLibrary.Export(Visible.Where(g => Selected.Count == 0 || Selected.Contains(g.Id)));
-    public int Import(string path, InstallCart cart)
+    public int Import(string path, InstallCart cart, IEnumerable<string> luaDirectories)
     {
         if (new FileInfo(path).Length > 1024 * 1024)
             throw new InvalidDataException(L.T("AppID list exceeds 1 MB."));
-        return GameLibrary.Import(File.ReadAllText(path), cart, Games.Select(g => g.Id).ToArray());
+        // Recheck installed IDs without replacing the snapshot used by pending cover requests.
+        var installed = LuaCatalog.List(luaDirectories).Select(entry => entry.AppId).ToArray();
+        return GameLibrary.Import(File.ReadAllText(path), cart, installed);
     }
 
     private readonly string cache = Path.Combine(directory, "library-cache");
+    private string language = L.SteamLanguage;
     public void Reload(string root, IEnumerable<string> directories)
     {
+        language = L.SteamLanguage;
         Games = GameLibrary.Read(root, directories).Select(game =>
         {
             var name = game.Name;
             var cover = FindHeader(root, game.Id);
             try
             {
-                var file = Path.Combine(cache, game.Id + ".txt");
+                var file = Path.Combine(cache, game.Id + "." + language + ".txt");
                 if (name.Length == 0 && File.Exists(file))
                     name = File.ReadAllText(file);
             }
@@ -135,6 +139,7 @@ public sealed class LibraryView(string directory)
     public async Task LoadDetailsAsync(Action changed, CancellationToken token, HttpMessageHandler? handler = null)
     {
         var snapshot = Games;
+        var snapshotLanguage = language;
         var first = Cards.Select(g => g.Id).ToHashSet();
         using var http = new HttpClient(handler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
         foreach (var batch in Enumerable.Range(0, snapshot.Length).Where(i => snapshot[i].Name.Length == 0 || snapshot[i].Cover == null)
@@ -142,7 +147,7 @@ public sealed class LibraryView(string directory)
         {
             if (token.IsCancellationRequested || Games != snapshot)
                 return;
-            var results = await Task.WhenAll(batch.Select(i => FetchAsync(http, snapshot[i], token)));
+            var results = await Task.WhenAll(batch.Select(i => FetchAsync(http, snapshot[i], snapshotLanguage, token)));
             if (token.IsCancellationRequested || Games != snapshot)
                 return;
             var updated = false;
@@ -161,7 +166,7 @@ public sealed class LibraryView(string directory)
         }
     }
 
-    private async Task<LibraryGame> FetchAsync(HttpClient http, LibraryGame game, CancellationToken token)
+    private async Task<LibraryGame> FetchAsync(HttpClient http, LibraryGame game, string steamLanguage, CancellationToken token)
     {
         async Task<string> CacheAsync(string extension, byte[] bytes)
         {
@@ -178,7 +183,7 @@ public sealed class LibraryView(string directory)
         }
         try
         {
-            var url = $"https://store.steampowered.com/api/appdetails?appids={game.Id}&filters=basic&l={L.SteamLanguage}";
+            var url = $"https://store.steampowered.com/api/appdetails?appids={game.Id}&filters=basic&l={steamLanguage}";
             using var json = JsonDocument.Parse(await http.GetByteArrayAsync(url, token));
             if (!json.RootElement.TryGetProperty(game.Id, out var item) || !item.TryGetProperty("data", out var data))
                 return game;
@@ -188,7 +193,7 @@ public sealed class LibraryView(string directory)
                 {
                     Name = name
                 };
-                await CacheAsync(".txt", System.Text.Encoding.UTF8.GetBytes(name));
+                await CacheAsync("." + steamLanguage + ".txt", System.Text.Encoding.UTF8.GetBytes(name));
             }
             if (game.Cover == null && data.TryGetProperty("header_image", out var image)
                 && Uri.TryCreate(image.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == "https"

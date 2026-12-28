@@ -194,9 +194,7 @@ public sealed partial class DesktopApp
             });
             if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path)
                 return;
-            view.Reload(settings.SteamRoot, settings.LuaDirectories());
-            Render();
-            status.Text = L.F("Added to cart: {0}", view.Import(path, jobs.Cart));
+            status.Text = L.F("Added to cart: {0}", view.Import(path, jobs.Cart, settings.LuaDirectories()));
         }
 
         async Task Export()
@@ -283,10 +281,17 @@ public sealed partial class DesktopApp
         window.Content = Frame(window, Stack(header, filters, gallery, status, actions));
         gallery.Height = 418;
         Labels();
-        L.Changed += Labels;
-        window.Closed += (_, _) => { L.Changed -= Labels; lifetime.Cancel(); Clear(); libraryWindow = null; };
+        void LanguageChanged()
+        {
+            Labels();
+            RunUi(Reload);
+        }
+        L.Changed += LanguageChanged;
+        window.Closed += (_, _) => { L.Changed -= LanguageChanged; lifetime.Cancel(); Clear(); libraryWindow = null; };
         libraryWindow = window;
         window.Show();
+        if (view.Groups.Warning is { } warning)
+            Notify(warning);
         RunUi(Reload);
         if (preview && view.Games.Length > 0)
         {

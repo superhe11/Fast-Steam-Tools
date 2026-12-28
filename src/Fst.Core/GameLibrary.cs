@@ -118,14 +118,39 @@ public sealed class LibraryGroups
     private readonly string path;
     private sealed record Data(HashSet<string> Favorites, Dictionary<string, HashSet<string>> Collections);
     private Data data;
+    public string? Warning
+    {
+        get;
+    }
+    private readonly bool readOnly;
 
     public LibraryGroups(string directory)
     {
         path = Path.Combine(directory, "library.json");
-        data = File.Exists(path) ? JsonSerializer.Deserialize<Data>(File.ReadAllText(path)) ?? throw new InvalidDataException()
-            : new([], []);
-        if (data.Favorites == null || data.Collections == null || data.Collections.Values.Any(v => v == null))
-            throw new InvalidDataException();
+        data = new([], []);
+        if (!File.Exists(path))
+            return;
+        try
+        {
+            var saved = JsonSerializer.Deserialize<Data>(File.ReadAllText(path));
+            if (saved?.Favorites == null || saved.Collections == null || saved.Collections.Values.Any(v => v == null))
+                throw new JsonException();
+            data = saved;
+        }
+        catch (JsonException)
+        {
+            var backup = Path.Combine(directory, $"library.corrupt-{Guid.NewGuid():N}.json");
+            try
+            {
+                File.Move(path, backup);
+                Warning = L.F("Could not read favorites and collections. Original saved to {0}.", backup);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                readOnly = true;
+                Warning = L.T("Could not back up library.json. Favorites and collections are read-only.");
+            }
+        }
     }
 
     public IEnumerable<string> Names => data.Collections.Keys.Order(StringComparer.CurrentCultureIgnoreCase);
@@ -175,6 +200,8 @@ public sealed class LibraryGroups
 
     private void Save(Data next)
     {
+        if (readOnly)
+            throw new InvalidOperationException(Warning);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp = path + "." + Guid.NewGuid().ToString("N");
         try
