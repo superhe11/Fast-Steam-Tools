@@ -42,7 +42,7 @@ public sealed partial class DesktopApp : Application
             return;
         lifetime = desktop;
         lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-cart" or "--preview-batch" or "--preview-settings" or "--preview-news" or "--preview-window-drag") == true;
+        preview = desktop.Args?.Any(a => a is "--preview" or "--preview-en" or "--preview-notification" or "--preview-library" or "--preview-cart" or "--preview-batch" or "--preview-settings" or "--preview-news" or "--preview-window-drag") == true;
         settings = Settings.Load();
         L.Reload(Path.Combine(AppContext.BaseDirectory, "locales"), Path.Combine(Settings.DataRoot, "locales"));
         L.Language = desktop.Args?.Contains("--preview-en") == true ? "en" : settings.Language;
@@ -169,11 +169,13 @@ public sealed partial class DesktopApp : Application
             }
             if (desktop.Args?.Contains("--preview-cart") == true)
                 OpenCart();
-            var target = cartWindow ?? main;
+            if (desktop.Args?.Contains("--preview-library") == true)
+                OpenLibrary();
+            var target = libraryWindow ?? cartWindow ?? main;
             target.UpdateLayout();
             using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)target.Width, (int)target.Height), new Vector(96, 96));
             bitmap.Render(target);
-            bitmap.Save(Path.Combine(Settings.DataRoot, cartWindow == null ? "linux-main.png" : "linux-cart.png"));
+            bitmap.Save(Path.Combine(Settings.DataRoot, libraryWindow != null ? "linux-library.png" : cartWindow == null ? "linux-main.png" : "linux-cart.png"));
             Console.WriteLine("PASS Linux desktop rendered");
             exiting = true;
             lifetime.Shutdown();
@@ -190,12 +192,13 @@ public sealed partial class DesktopApp : Application
         return new WindowIcon(stream);
     }
     private static TextBlock Text(string value, double size = 13, bool muted = false) => LocalizedLabels.Bind(new TextBlock { FontSize = size, Foreground = Brush.Parse(muted ? "#8f8f8a" : "#e6e6de"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, value);
-    internal static Button Button(string value, Action click, bool primary = false)
+    internal static Button Button(string value, Action? click = null, bool primary = false)
     {
         var button = LocalizedLabels.Bind(new Button { HorizontalAlignment = HorizontalAlignment.Stretch }, value);
         if (primary)
             button.Classes.Add("primary");
-        button.Click += (_, _) => click();
+        if (click != null)
+            button.Click += (_, _) => click();
         return button;
     }
     private static Border Card(Control child) => new() { Background = Brush.Parse("#171717"), BorderBrush = Brush.Parse("#3e3e3b"), BorderThickness = new Thickness(1), Padding = new Thickness(18), Child = child };
@@ -261,10 +264,18 @@ public sealed partial class DesktopApp : Application
         };
         return frame;
     }
+    private void HideToTrayOnClose(Window window, WindowClosingEventArgs e)
+    {
+        // Cancelling ApplicationShutdown also vetoes logout in the desktop session manager.
+        if (exiting || e.CloseReason != WindowCloseReason.WindowClosing)
+            return;
+        e.Cancel = true;
+        window.Hide();
+    }
     private Window CreateMain()
     {
         var window = Window(634);
-        window.Closing += (_, e) => { if (!exiting) { e.Cancel = true; window.Hide(); } };
+        window.Closing += (_, e) => HideToTrayOnClose(window, e);
         SetMainContent(window);
         return window;
     }
@@ -284,7 +295,7 @@ public sealed partial class DesktopApp : Application
         restart.IsCheckedChanged += (_, _) => { settings.RestartAfterInstall = restart.IsChecked == true; settings.Save(); };
         newsButton = Button("News and updates", OpenNews);
         cartButton = Button("Cart", OpenCart);
-        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Added Lua", OpenLibrary), Button("Uninstall FST", OpenUninstall), "*,*"), Row(cartButton, newsButton, "*,*"));
+        var content = Stack(first, second, backend, Card(Stack(startup, restart)), Row(Button("Folders", OpenPaths), Button("Logs", OpenLogs), "*,*"), Row(Button("Library", () => RunUi(() => { OpenLibrary(); return Task.CompletedTask; })), Button("Uninstall FST", OpenUninstall), "*,*"), Row(cartButton, newsButton, "*,*"));
         mainNews = new StackPanel { Name = "MainNews", Spacing = 10, IsVisible = false };
         mainNewsKey = null;
         var home = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 0 };
@@ -379,10 +390,7 @@ public sealed partial class DesktopApp : Application
             window.Closing += (_, e) =>
             {
                 if (displayedBatchId == active.JobId)
-                {
-                    e.Cancel = true;
-                    window.Hide();
-                }
+                    HideToTrayOnClose(window, e);
             };
             window.Show();
         }
@@ -569,8 +577,23 @@ public sealed partial class DesktopApp : Application
             if (window.IsVisible)
                 throw new InvalidOperationException("Batch progress window did not close");
             Console.WriteLine("PASS desktop closes the progress window when the batch finishes");
-            exiting = true;
-            lifetime.Shutdown();
+
+            UpdateBatchWindow(new("session-end", job));
+            window = batchWindow!;
+            main!.Show();
+            main.Close();
+            window.Close();
+            if (main.IsVisible || window.IsVisible)
+                throw new InvalidOperationException("Closing a tray window did not hide it");
+            ShowMain();
+            if (!main.IsVisible || !window.IsVisible)
+                throw new InvalidOperationException("Tray windows could not be reopened");
+            Console.WriteLine("PASS ordinary close hides the main and progress windows and both reopen");
+
+            // Unlike Shutdown(), TryShutdown() lets window handlers veto session logout.
+            if (!lifetime.TryShutdown())
+                throw new InvalidOperationException("A tray window vetoed session shutdown");
+            Console.WriteLine("PASS main and active progress windows allow session shutdown");
         }
         catch (Exception e)
         {
@@ -736,6 +759,8 @@ public sealed partial class DesktopApp : Application
                     throw new IOException(L.T("steamidra_lite.py was not found. Update lumalinux or select the tool in Folders."));
                 settings.UseSteamWrapper = wrapper.IsChecked == true;
                 settings.LumaTool = toolPath;
+                if (canonical != settings.SteamRoot)
+                    libraryWindow?.Close();
                 settings.SteamRoot = canonical;
                 settings.SlsLibrary = so;
                 settings.LumaLibrary = lumaPath;
@@ -747,84 +772,6 @@ public sealed partial class DesktopApp : Application
             catch (Exception e) { status.Text = L.T(e.Message); }
         }, true)));
         window.Show();
-    }
-    private sealed record Game(string Id, string Name)
-    {
-        public override string ToString() => Name + "   ·   " + Id;
-    }
-    private void OpenLibrary()
-    {
-        var window = Window(590);
-        var search = new TextBox { Watermark = L.T("Search by AppID or name") };
-        var list = new ListBox { SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle, MinHeight = 310, MaxHeight = 310 };
-        var status = Text("", 11, true);
-        var games = new List<Game>();
-        void Filter()
-        {
-            var terms = (search.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            list.ItemsSource = games.Where(g => terms.All(t => g.Id.Contains(t, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(t, StringComparison.OrdinalIgnoreCase))).ToArray();
-            Count();
-        }
-        void Count() => status.Text = L.F("Added: {0} · selected: {1}", games.Count, list.SelectedItems?.Count ?? 0);
-        void Load()
-        {
-            games = LuaCatalog.List(settings.LuaDirectories()).Select(e => new Game(e.AppId, e.AppId + ".lua")).ToList();
-            Filter();
-        }
-        Load();
-        search.TextChanged += (_, _) => Filter();
-        list.SelectionChanged += (_, _) => Count();
-        var remove = Button("Delete selected", () =>
-        {
-            if (jobs.IsBusy)
-            {
-                status.Text = L.T("Wait for the installation to finish.");
-                return;
-            }
-            var ids = list.SelectedItems!.Cast<Game>().Select(g => g.Id).ToArray();
-            if (ids.Length == 0)
-                return;
-            try
-            {
-                using var lease = jobs.BeginMaintenance();
-                SlsBackend.Remove(ids, settings);
-                Load();
-                JobService.Log("Lua scripts removed: {0}", ids.Length);
-                status.Text = L.F("Removed: {0}. Restart Steam.", ids.Length);
-            }
-            catch (Exception e) { status.Text = L.T(e.Message); }
-        }, true);
-        window.Content = Frame(window, Stack(Row(search, Button("Select all", list.SelectAll)), list, status, remove));
-        var cts = new CancellationTokenSource();
-        window.Closed += (_, _) => cts.Cancel();
-        window.Show();
-        RunUi(async () =>
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-            using var gate = new SemaphoreSlim(3);
-            await Task.WhenAll(games.ToArray().Select(async game =>
-            {
-                try
-                {
-                    await gate.WaitAsync(cts.Token);
-                    try
-                    {
-                        var json = await http.GetStringAsync("https://store.steampowered.com/api/appdetails?appids=" + game.Id + "&filters=basic&l=" + L.SteamLanguage, cts.Token);
-                        using var doc = JsonDocument.Parse(json);
-                        if (doc.RootElement.TryGetProperty(game.Id, out var app) && app.TryGetProperty("data", out var data) && data.TryGetProperty("name", out var name) && games.FindIndex(g => g.Id == game.Id) is var index && index >= 0)
-                        {
-                            games[index] = game with
-                            {
-                                Name = name.GetString() ?? game.Name
-                            };
-                            Filter();
-                        }
-                    }
-                    finally { gate.Release(); }
-                }
-                catch { }
-            }));
-        });
     }
     internal static string? PackageRemovalCommand(string appDirectory) => Path.GetFullPath(appDirectory).TrimEnd('/') switch
     {

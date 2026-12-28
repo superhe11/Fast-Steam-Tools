@@ -50,6 +50,9 @@ internal static class UiTheme
 }
 internal sealed class FstButton : Button
 {
+    public event PaintEventHandler? DrawIcon;
+    private bool dropdown;
+    public void ShowDropdownArrow() => dropdown = true;
     [System.ComponentModel.DefaultValue(false)]
     public bool Primary
     {
@@ -85,7 +88,18 @@ internal sealed class FstButton : Button
             using var pen = new Pen(UiTheme.Border);
             e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, !Enabled ? UiTheme.Muted : Primary ? UiTheme.Background : UiTheme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        var bounds = ClientRectangle;
+        if (dropdown)
+        {
+            var x = Width - 16;
+            var y = Height / 2;
+            using var brush = new SolidBrush(UiTheme.Muted);
+            e.Graphics.FillPolygon(brush, new Point[] { new(x - 4, y - 2), new(x + 4, y - 2), new(x, y + 2) });
+            bounds.Width -= 24;
+            bounds.X += 4;
+        }
+        TextRenderer.DrawText(e.Graphics, Text, Font, bounds, !Enabled ? UiTheme.Muted : Primary ? UiTheme.Background : UiTheme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        DrawIcon?.Invoke(this, e);
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4));
     }
@@ -123,7 +137,8 @@ internal class FstWindow : Form
         Controls.Add(mark);
         var heading = UiTheme.Label("Fast Steam Tools", new Rectangle(52, 15, size.Width - 220, 25), 12, bold: true);
         Controls.Add(heading);
-        languageButton = UiTheme.Button(L.Language.ToUpperInvariant() + " ▾", new Rectangle(size.Width - 144, 12, 82, 28));
+        languageButton = UiTheme.Button(L.Language.ToUpperInvariant(), new Rectangle(size.Width - 144, 12, 82, 28));
+        languageButton.ShowDropdownArrow();
         Controls.Add(languageButton);
         var languages = new ContextMenuStrip();
         languageButton.Click += (_, _) =>
@@ -165,7 +180,7 @@ internal class FstWindow : Form
             }
         }
         Visit(this);
-        languageButton.Text = L.Language.ToUpperInvariant() + " ▾";
+        languageButton.Text = L.Language.ToUpperInvariant();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -235,6 +250,11 @@ internal sealed class FstCheckBox : CheckBox
 internal sealed class FstInput : UserControl
 {
     private readonly TextBox input = new() { BorderStyle = BorderStyle.None, BackColor = UiTheme.Elevated, ForeColor = UiTheme.Ink, Font = UiTheme.Font(10) };
+    public void SetSearchHint(string text)
+    {
+        input.AccessibleName = input.PlaceholderText = text;
+        LayoutInput();
+    }
     public FstInput()
     {
         BackColor = UiTheme.Elevated;
@@ -254,10 +274,22 @@ internal sealed class FstInput : UserControl
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        input.SetBounds(12, Math.Max(8, (Height - input.PreferredHeight) / 2), Math.Max(1, Width - 24), input.PreferredHeight);
+        LayoutInput();
+    }
+    private void LayoutInput()
+    {
+        var left = input.PlaceholderText.Length == 0 ? 12 : 36;
+        input.SetBounds(left, Math.Max(8, (Height - input.PreferredHeight) / 2), Math.Max(1, Width - left - 12), input.PreferredHeight);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (input.PlaceholderText.Length > 0)
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var icon = new Pen(UiTheme.Muted, 2);
+            e.Graphics.DrawEllipse(icon, 12, 12, 12, 12);
+            e.Graphics.DrawLine(icon, 22, 22, 28, 28);
+        }
         using var pen = new Pen(input.Focused ? UiTheme.Muted : UiTheme.Border);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         base.OnPaint(e);

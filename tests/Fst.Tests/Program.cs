@@ -8,6 +8,7 @@ var testRoot = Path.Combine(Path.GetTempPath(), "fst-tests-" + Guid.NewGuid().To
 Directory.CreateDirectory(testRoot);
 var passed = 0;
 void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
+await LibraryTests.Run(testRoot, Check);
 await AppNewsTests.RunAsync(testRoot, Check);
 await CartTests.Run(testRoot, Check);
 await MaintenanceTests.Run(testRoot, Check);

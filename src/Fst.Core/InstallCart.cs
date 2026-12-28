@@ -79,13 +79,31 @@ public sealed class InstallCart
             app.TryGetProperty("name", out var name) ? name.GetString() ?? "" : "")).ToArray();
         lock (sync)
         {
-            var existing = installed.ToHashSet(StringComparer.Ordinal);
-            var next = entries.Concat(incoming).DistinctBy(e => e.AppId).Where(e => !existing.Contains(e.AppId)).ToArray();
-            if (next.Length > BatchInstaller.MaxApps)
-                throw new InvalidDataException(L.F("The cart holds up to {0} apps.", BatchInstaller.MaxApps));
-            Save(next);
+            Merge(incoming, installed);
             return Ids;
         }
+    }
+
+    internal int Import(string[] ids, string[] installed)
+    {
+        foreach (var id in ids)
+            ManifestInstaller.ValidateAppId(id);
+        lock (sync)
+        {
+            var missing = ids.Except(installed).Except(Ids).Select(id => Entry(id, "")).ToArray();
+            if (missing.Length > 0)
+                Merge(missing, installed);
+            return missing.Length;
+        }
+    }
+
+    private void Merge(CartEntry[] incoming, string[] installed)
+    {
+        var existing = installed.ToHashSet(StringComparer.Ordinal);
+        var next = entries.Concat(incoming).DistinctBy(e => e.AppId).Where(e => !existing.Contains(e.AppId)).ToArray();
+        if (next.Length > BatchInstaller.MaxApps)
+            throw new InvalidDataException(L.F("The cart holds up to {0} apps.", BatchInstaller.MaxApps));
+        Save(next);
     }
 
     public void Remove(string[] ids)
