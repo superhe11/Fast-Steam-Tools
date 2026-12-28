@@ -23,6 +23,7 @@ await TrayContext.PrepareLoaderOnStartupAsync(() =>
 }, () => { startupRestarts++; return Task.CompletedTask; }, _ => { }, startupWarnings.Add, CancellationToken.None, TimeSpan.Zero);
 Check(startupAttempts == 2 && startupRestarts == 0 && startupWarnings.Count == 1 && startupWarnings[0].Contains(startupBackup) && !SteamControl.Busy,
     "incomplete startup rollback stops retries and restart even after a previous retriable failure, reports backup and releases the Steam lock");
+LibraryUiTests.Run(root, Check);
 NewsUiTests.Run(root, Check);
 File.WriteAllText(Path.Combine(root, "steam.exe"), "");
 File.WriteAllText(Path.Combine(root, "OpenSteamTool.dll"), "test placeholder");

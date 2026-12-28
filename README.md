@@ -66,7 +66,9 @@ FST runs in the system tray. Click its icon to open the menu. Use **RU / en** to
 
 For a batch installation, click **Add to FST cart** on game or bundle pages. Open **Cart** in FST, select games and click **Install**. The cart holds up to 200 apps across restarts. Successful installations leave the cart, and skipped games stay in it. To retry only failed games, click **Select failed**, then **Install**.
 
-In **Added Lua**, search by game name or AppID and remove one or more entries.
+**Library** lists games with local Lua files. Search by name or AppID, filter by Steam installation state, or sort by name or Lua file creation date. Click a cover to open the store page and a star to toggle a favorite. Select one or more games to manage **Collections** or remove their Lua files.
+
+**Export** saves the selected AppIDs, or all filtered results if none are selected, to a text file. On another PC, use **Import to cart** to queue missing games. Duplicates are skipped. The cart limit of 200 applies. Review the cart before installing. Favorites and collections stay on the original PC.
 
 ## Troubleshooting
 

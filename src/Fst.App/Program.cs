@@ -182,7 +182,7 @@ internal static class Program
                         picture.Save(Path.Combine(output, "files.png"));
                     }
                     files.Close();
-                    using var library = new LibraryForm(settings);
+                    using var library = new LibraryForm(settings, jobs.Cart, preview: true);
                     library.Show();
                     await Task.Delay(1500);
                     library.SelectForPreview();

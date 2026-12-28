@@ -128,8 +128,16 @@ internal sealed class SettingsForm : FstWindow
         var logs = UiTheme.Button("Logs", new Rectangle(337, 464, 303, 36));
         logs.Click += (_, _) => Shell.OpenLogs();
         Controls.Add(logs);
-        var library = UiTheme.Button("Added Lua", new Rectangle(20, 514, 303, 36));
-        library.Click += (_, _) => new LibraryForm(settings).ShowDialog(this);
+        var library = UiTheme.Button("Library", new Rectangle(20, 514, 303, 36));
+        library.Click += (_, _) =>
+        {
+            try
+            {
+                using var form = new LibraryForm(settings, jobs.Cart);
+                form.ShowDialog(this);
+            }
+            catch (Exception e) { MessageBox.Show(this, L.T(e.Message), "FST"); }
+        };
         Controls.Add(library);
         var uninstall = UiTheme.Button("Uninstall FST", new Rectangle(337, 514, 303, 36));
         uninstall.Click += (_, _) => new UninstallForm(settings, session).ShowDialog(this);
