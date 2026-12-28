@@ -22,14 +22,17 @@ internal static class Maintenance
         return false;
     }
 
-    private static void RequireStopped()
+    private static void RequireStopped() => RequireStopped("Close Steam first.");
+
+    private static void RequireStopped(string message)
     {
         if (SteamRunning())
-            throw new InvalidOperationException(L.T("Close Steam first."));
+            throw new InvalidOperationException(L.T(message));
     }
 
     internal static BackupCatalog Backups(Settings settings) => new(Path.Combine(Settings.DataRoot, "backups"),
-        settings.LuaDirectories(), [settings.DepotDirectory, Path.Combine(settings.SteamRoot, "depotcache")], [], RequireStopped);
+        settings.LuaDirectories(), [settings.DepotDirectory, Path.Combine(settings.SteamRoot, "depotcache")], [],
+        () => RequireStopped("Close Steam before restoring."));
 
     internal static string LoaderStatus(Settings settings)
     {

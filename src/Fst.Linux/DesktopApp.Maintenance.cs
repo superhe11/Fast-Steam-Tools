@@ -58,16 +58,13 @@ public sealed partial class DesktopApp
             detail.Text = (list.SelectedItem as BackupPoint)?.Preview ?? "";
             restore.IsEnabled = list.SelectedItem != null;
         }
-        void Reload()
+        void Reload(string? undoPath = null)
         {
-            var catalog = LinuxBackups.Create(settings);
-            var points = catalog.List();
+            var (points, selectedIndex, message) = LinuxBackups.Create(settings).ListForDisplay(undoPath);
             list.ItemsSource = points;
-            list.SelectedIndex = points.Length > 0 ? 0 : -1;
+            list.SelectedIndex = selectedIndex;
             Reset();
-            status.Text = L.T(points.Length > 0 ? "A backup will be made before restoring." : "No backups available.");
-            if (catalog.Unavailable > 0)
-                status.Text += " " + L.F("Unavailable: {0}", catalog.Unavailable);
+            status.Text = message;
         }
         async Task Restore()
         {
@@ -87,8 +84,7 @@ public sealed partial class DesktopApp
             {
                 var undo = await Task.Run(() => LinuxBackups.Create(settings).Restore(point));
                 JobService.Log("{0}", undo);
-                Reload();
-                status.Text = L.T("Restored. The newest backup undoes this change.");
+                Reload(undo);
             }
             catch (Exception e) { status.Text = L.T(e.Message); }
             finally

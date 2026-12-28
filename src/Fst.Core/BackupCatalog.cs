@@ -87,6 +87,23 @@ public sealed class BackupCatalog(string root, string[] luaDirs, string[] depotD
         return points.OrderByDescending(p => p.Created).ToArray();
     }
 
+    public (BackupPoint[] Points, int SelectedIndex, string Status) ListForDisplay(string? undoPath = null)
+    {
+        var points = List();
+        if (undoPath != null)
+        {
+            // File timestamps can tie or be ahead of the clock. Only the returned path identifies this undo.
+            var index = Array.FindIndex(points, point => Paths.Equals(point.DirectoryPath, undoPath));
+            return (points, index, index >= 0
+                ? L.T("Restored. To undo, restore the selected backup.")
+                : L.F("Restored. Could not select the undo backup at {0}.", undoPath));
+        }
+        var status = L.T(points.Length > 0 ? "A backup will be made before restoring." : "No backups available.");
+        if (Unavailable > 0)
+            status += " " + L.F("Unavailable: {0}", Unavailable);
+        return (points, points.Length > 0 ? 0 : -1, status);
+    }
+
     public string Restore(BackupPoint selected)
     {
         requireStopped();

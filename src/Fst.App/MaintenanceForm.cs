@@ -177,16 +177,20 @@ internal sealed class BackupForm : FstWindow
         var cancel = UiTheme.Button("Back", new Rectangle(20, 526, 304, 40));
         cancel.Click += (_, _) => Close();
         Controls.AddRange([UiTheme.Label("Backups", new Rectangle(20, 59, 620, 36), 16, bold: true), list, preview, status, restore, cancel]);
-        list.SelectedIndexChanged += (_, _) => preview.Text = (list.SelectedItem as BackupPoint)?.Preview ?? "";
-        void Reload()
+        list.SelectedIndexChanged += (_, _) =>
         {
-            var catalog = Maintenance.Backups(settings);
-            var points = catalog.List();
-            list.DataSource = points;
-            restore.Enabled = points.Length > 0;
-            status.Text = L.T(points.Length > 0 ? "A backup will be made before restoring." : "No backups available.");
-            if (catalog.Unavailable != 0)
-                status.Text += " " + L.F("Unavailable: {0}", catalog.Unavailable);
+            preview.Text = (list.SelectedItem as BackupPoint)?.Preview ?? "";
+            restore.Enabled = list.SelectedIndex >= 0;
+            status.Text = L.T("A backup will be made before restoring.");
+        };
+        void Reload(string? undoPath = null)
+        {
+            var (points, selectedIndex, message) = Maintenance.Backups(settings).ListForDisplay(undoPath);
+            list.Items.Clear();
+            list.Items.AddRange(points);
+            list.SelectedIndex = selectedIndex;
+            restore.Enabled = list.SelectedIndex >= 0;
+            status.Text = message;
         }
         var saving = false;
         FormClosing += (_, e) => e.Cancel = saving;
@@ -203,8 +207,7 @@ internal sealed class BackupForm : FstWindow
                 list.Enabled = restore.Enabled = false;
                 var undo = await Task.Run(() => Maintenance.Backups(settings).Restore(point));
                 JobService.Log("{0}", undo);
-                Reload();
-                status.Text = L.T("Restored. The newest backup undoes this change.");
+                Reload(undo);
             }
             catch (Exception e) { status.Text = L.T(e.Message); }
             finally
@@ -212,7 +215,8 @@ internal sealed class BackupForm : FstWindow
                 if (held)
                     SteamControl.End();
                 saving = false;
-                list.Enabled = restore.Enabled = true;
+                list.Enabled = true;
+                restore.Enabled = list.SelectedIndex >= 0;
             }
         };
         Reload();

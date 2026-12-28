@@ -29,6 +29,7 @@ public static class LinuxBackups
             }
         }
         return new BackupCatalog(Path.Combine(Settings.DataRoot, "backups"), settings.LuaDirectories(), [settings.DepotDirectory],
-            extra.ToArray(), SteamControl.RequireStopped, libraries.Select(p => Path.Combine(p, "steamapps")).ToArray());
+            extra.ToArray(), () => SteamControl.RequireStopped("Close Steam before restoring."),
+            libraries.Select(p => Path.Combine(p, "steamapps")).ToArray());
     }
 }

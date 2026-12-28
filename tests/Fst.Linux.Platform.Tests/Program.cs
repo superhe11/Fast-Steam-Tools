@@ -373,6 +373,19 @@ try
     }
     Check(!service.IsBusy, "maintenance lease is released after batch rejection");
 
+    var restoreSettings = new Settings { SteamRoot = Path.Combine(sandbox, "restore-library"), LumaKeys = Path.Combine(sandbox, "restore-keys.txt") };
+    var restoredLua = Path.Combine(restoreSettings.LuaDirectory, "123.lua");
+    Directory.CreateDirectory(restoreSettings.LuaDirectory);
+    File.WriteAllText(restoredLua, "previous");
+    var linuxPoint = SlsBackend.CommitFiles(new()
+    {
+        [restoredLua] = Bytes("current"),
+        [restoreSettings.LumaKeys] = Bytes("keys")
+    });
+    var history = LinuxBackups.Create(restoreSettings);
+    var selectedPoint = history.List().Single(p => p.DirectoryPath == linuxPoint);
+    Check(selectedPoint.Files.Length == 2, "Linux history reads the deployed restore.json format");
+
     if (OperatingSystem.IsLinux())
     {
         var steamRoot = Path.Combine(sandbox, "native steam");
@@ -469,7 +482,20 @@ try
                 SteamControl.RequireStopped();
                 throw new Exception("Expected running-client rejection");
             }
-            catch (IOException) { Check(true, "direct backend guard rejects a running client before staging/commit"); }
+            catch (IOException e) when (e.Message == Localization.T("Close Steam before installing."))
+            {
+                Check(true, "direct backend guard rejects a running client before staging/commit");
+            }
+            try
+            {
+                history.Restore(selectedPoint);
+                throw new Exception("Expected running-client rejection during restore");
+            }
+            catch (IOException e) when (e.Message == Localization.T("Close Steam before restoring."))
+            {
+                Check(File.ReadAllText(restoredLua) == "current" && File.Exists(restoreSettings.LumaKeys),
+                    "running Steam blocks restore with a restore-specific message and preserves files");
+            }
         }
         finally
         {
@@ -483,18 +509,6 @@ try
         }
     }
 
-    var restoreSettings = new Settings { SteamRoot = Path.Combine(sandbox, "restore-library"), LumaKeys = Path.Combine(sandbox, "restore-keys.txt") };
-    var restoredLua = Path.Combine(restoreSettings.LuaDirectory, "123.lua");
-    Directory.CreateDirectory(restoreSettings.LuaDirectory);
-    File.WriteAllText(restoredLua, "previous");
-    var linuxPoint = SlsBackend.CommitFiles(new()
-    {
-        [restoredLua] = Bytes("current"),
-        [restoreSettings.LumaKeys] = Bytes("keys")
-    });
-    var history = LinuxBackups.Create(restoreSettings);
-    var selectedPoint = history.List().Single(p => p.DirectoryPath == linuxPoint);
-    Check(selectedPoint.Files.Length == 2, "Linux history reads the deployed restore.json format");
     if (!SteamControl.SteamRunning())
     {
         var undoPath = history.Restore(selectedPoint);

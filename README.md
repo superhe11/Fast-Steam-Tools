@@ -70,7 +70,7 @@ In **Added Lua**, search by game name or AppID and remove one or more entries.
 
 Open **Maintenance** on Windows to check connections, update FST or reinstall the supported BetterSteamTools version. On Linux, open **Settings → Diagnostics**.
 
-To restore game data, close Steam, open **Backups** in the same menu and review the files to replace or remove. The newest backup lets you undo a restore.
+To restore game data, close Steam, open **Backups** in the same menu and review the files to replace or remove. After a restore, FST selects the backup that lets you undo that change.
 
 ## Troubleshooting
 

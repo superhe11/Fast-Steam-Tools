@@ -17,8 +17,15 @@ internal static class MaintenanceTests
         check(!File.Exists(a) && removal.Preview.Contains(a), "preview a real Lua deletion backup");
         var saved = catalog.Restore(removal);
         check(File.ReadAllText(a) == "old", "restore removed files");
-        catalog.Restore(catalog.List().Single(p => p.DirectoryPath == saved));
+        File.SetLastWriteTimeUtc(Path.Combine(removal.DirectoryPath, "restore.json"), DateTime.UtcNow.AddHours(1));
+        var (points, selectedIndex, _) = catalog.ListForDisplay(saved);
+        check(points[0].DirectoryPath == removal.DirectoryPath && selectedIndex > 0 && points[selectedIndex].DirectoryPath == saved,
+            "select the exact undo point even when the original backup is dated in the future");
+        catalog.Restore(points[selectedIndex]);
         check(!File.Exists(a), "undo a restoration including files previously absent");
+        File.Delete(Path.Combine(saved, "restore.json"));
+        var missing = catalog.ListForDisplay(saved);
+        check(missing.SelectedIndex == -1 && missing.Status.Contains(saved), "missing undo point never selects another backup");
 
         var folder = Directory.CreateDirectory(Path.Combine(backups, "multi")).FullName;
         var copy = Path.Combine(folder, "0.bak");
