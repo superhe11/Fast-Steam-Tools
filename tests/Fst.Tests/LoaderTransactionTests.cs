@@ -41,6 +41,19 @@ static class LoaderTransactionTests
             finally { if (readOnly) File.SetAttributes(config, FileAttributes.Normal); }
             check(LuaLoader.Files.All(name => File.ReadAllText(Path.Combine(steam, name)) == "MZ" + new string('b', 100)) && File.ReadAllBytes(config).SequenceEqual(configBytes), "stock loader upgrade leaves all BST configuration byte-identical, including read-only config: " + readOnly);
             check(File.ReadAllBytes(Directory.GetFiles(backup, "loader-state.json", SearchOption.AllDirectories).Single()).SequenceEqual(stateBytes), "stock loader upgrade backs up the old managed state");
+            check(LuaLoader.ManagedVersion(steam, state) == LuaLoader.Version, "component version from managed file hashes");
+            LuaLoader.Install(oldArchive, steam, state, Hash(oldArchive), backupRoot: backup, reinstall: true);
+            check(Directory.GetFiles(backup, "loader-state.json", SearchOption.AllDirectories).Length == 2 &&
+                LuaLoader.Files.All(name => File.ReadAllText(Path.Combine(steam, name)) == "MZ" + new string('a', 100)), "reinstall replaces same-version managed files and saves a backup");
+            File.WriteAllText(Path.Combine(steam, LuaLoader.Files[0]), "custom");
+            try
+            {
+                LuaLoader.Install(newArchive, steam, state, Hash(newArchive), reinstall: true);
+                throw new Exception("custom loader overwritten");
+            }
+            catch (InvalidOperationException) { }
+            check(LuaLoader.ManagedVersion(steam, state) == null && File.ReadAllText(Path.Combine(steam, LuaLoader.Files[0])) == "custom",
+                "reinstall preserves user-modified files");
         }
         var fresh = Path.Combine(root, "transaction-state-failure");
         Directory.CreateDirectory(fresh);

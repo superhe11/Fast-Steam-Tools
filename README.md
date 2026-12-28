@@ -34,10 +34,10 @@ Administrator privileges are not required. If Steam is not detected, select its 
 For native Steam installed through pacman/AUR on x86_64. Flatpak Steam is not supported.
 
 1. Install **SLSsteam and lumalinux** using the [setup guide](https://github.com/jayool/lumalinux#manual-desktop-no-plugin).
-2. Download **fast-steam-tools-bin-0.1.8-1-x86_64.pkg.tar.zst** from [Releases](https://github.com/superhe11/FST/releases). Open a terminal in the download folder and run:
+2. Download **fast-steam-tools-bin-0.1.9-1-x86_64.pkg.tar.zst** from [Releases](https://github.com/superhe11/FST/releases). Open a terminal in the download folder and run:
 
    ```bash
-   sudo pacman -U ./fast-steam-tools-bin-0.1.8-1-x86_64.pkg.tar.zst
+   sudo pacman -U ./fast-steam-tools-bin-0.1.9-1-x86_64.pkg.tar.zst
    fst
    ```
 
@@ -67,6 +67,10 @@ FST runs in the system tray. Click its icon to open the menu. Use **RU / en** to
 For a batch installation, click **Add to FST cart** on game or bundle pages. Open **Cart** in FST, select games and click **Install**. The cart holds up to 200 apps across restarts. Successful installations leave the cart, and skipped games stay in it. To retry only failed games, click **Select failed**, then **Install**.
 
 In **Added Lua**, search by game name or AppID and remove one or more entries.
+
+Open **Maintenance** on Windows to check connections, update FST or reinstall the supported BetterSteamTools version. On Linux, open **Settings → Diagnostics**.
+
+To restore game data, close Steam, open **Backups** in the same menu and review the files to replace or remove. After a restore, FST selects the backup that lets you undo that change.
 
 ## Troubleshooting
 

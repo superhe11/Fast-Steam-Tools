@@ -373,6 +373,19 @@ try
     }
     Check(!service.IsBusy, "maintenance lease is released after batch rejection");
 
+    var restoreSettings = new Settings { SteamRoot = Path.Combine(sandbox, "restore-library"), LumaKeys = Path.Combine(sandbox, "restore-keys.txt") };
+    var restoredLua = Path.Combine(restoreSettings.LuaDirectory, "123.lua");
+    Directory.CreateDirectory(restoreSettings.LuaDirectory);
+    File.WriteAllText(restoredLua, "previous");
+    var linuxPoint = SlsBackend.CommitFiles(new()
+    {
+        [restoredLua] = Bytes("current"),
+        [restoreSettings.LumaKeys] = Bytes("keys")
+    });
+    var history = LinuxBackups.Create(restoreSettings);
+    var selectedPoint = history.List().Single(p => p.DirectoryPath == linuxPoint);
+    Check(selectedPoint.Files.Length == 2, "Linux history reads the deployed restore.json format");
+
     if (OperatingSystem.IsLinux())
     {
         var steamRoot = Path.Combine(sandbox, "native steam");
@@ -469,7 +482,20 @@ try
                 SteamControl.RequireStopped();
                 throw new Exception("Expected running-client rejection");
             }
-            catch (IOException) { Check(true, "direct backend guard rejects a running client before staging/commit"); }
+            catch (IOException e) when (e.Message == Localization.T("Close Steam before installing."))
+            {
+                Check(true, "direct backend guard rejects a running client before staging/commit");
+            }
+            try
+            {
+                history.Restore(selectedPoint);
+                throw new Exception("Expected running-client rejection during restore");
+            }
+            catch (IOException e) when (e.Message == Localization.T("Close Steam before restoring."))
+            {
+                Check(File.ReadAllText(restoredLua) == "current" && File.Exists(restoreSettings.LumaKeys),
+                    "running Steam blocks restore with a restore-specific message and preserves files");
+            }
         }
         finally
         {
@@ -483,6 +509,54 @@ try
         }
     }
 
+    if (!SteamControl.SteamRunning())
+    {
+        var undoPath = history.Restore(selectedPoint);
+        Check(File.ReadAllText(restoredLua) == "previous" && !File.Exists(restoreSettings.LumaKeys), "Linux restore handles replacement and removal together");
+        history.Restore(history.List().Single(p => p.DirectoryPath == undoPath));
+        Check(File.ReadAllText(restoredLua) == "current" && File.ReadAllText(restoreSettings.LumaKeys) == "keys", "Linux undo restores both original targets");
+
+        foreach (var legacyPlan in new[] { false, true })
+        {
+            var pair = new Settings { SteamRoot = Path.Combine(sandbox, "pair-" + legacyPlan), LumaKeys = Path.Combine(sandbox, "keys-" + legacyPlan + ".txt") };
+            var firstLua = Path.Combine(pair.LuaDirectory, "10.lua");
+            var secondLua = Path.Combine(pair.LuaDirectory, "20.lua");
+            var firstPath = SlsBackend.CommitFiles(new()
+            {
+                [firstLua] = Bytes("10"),
+                [pair.LumaKeys] = Bytes("10")
+            });
+            if (legacyPlan)
+            {
+                var oldPlan = Path.Combine(firstPath, "restore.json");
+                File.WriteAllText(oldPlan, JsonSerializer.Serialize(new[] { new { target = firstLua, backup = (string?)null }, new { target = pair.LumaKeys, backup = (string?)null } }));
+                File.SetLastWriteTimeUtc(oldPlan, DateTime.UtcNow.AddMinutes(-1));
+            }
+            var secondPath = SlsBackend.CommitFiles(new()
+            {
+                [secondLua] = Bytes("20"),
+                [pair.LumaKeys] = Bytes("10,20")
+            });
+            if (legacyPlan)
+                File.SetLastWriteTimeUtc(Path.Combine(secondPath, "restore.json"), DateTime.UtcNow.AddSeconds(-30));
+            var pairs = LinuxBackups.Create(pair);
+            var firstPoint = pairs.List().Single(p => p.DirectoryPath == firstPath);
+            var secondPoint = pairs.List().Single(p => p.DirectoryPath == secondPath);
+            try
+            {
+                pairs.Restore(firstPoint);
+                throw new Exception("Stale shared keys were accepted");
+            }
+            catch (InvalidOperationException e) when (e.Message == Localization.T("Shared game files have changed. Restore newer backups first.")) { }
+            Check(File.Exists(firstLua) && File.Exists(secondLua) && File.ReadAllText(pair.LumaKeys) == "10,20", "out-of-order restore preserves both games, legacy=" + legacyPlan);
+            var secondUndo = pairs.Restore(secondPoint);
+            var firstUndo = pairs.Restore(firstPoint);
+            Check(!File.Exists(firstLua) && !File.Exists(secondLua) && !File.Exists(pair.LumaKeys), "shared backups can be restored in reverse order");
+            pairs.Restore(pairs.List().Single(p => p.DirectoryPath == firstUndo));
+            pairs.Restore(pairs.List().Single(p => p.DirectoryPath == secondUndo));
+            Check(File.Exists(firstLua) && File.Exists(secondLua) && File.ReadAllText(pair.LumaKeys) == "10,20", "undo restores shared keys for both games");
+        }
+    }
     var manual = new string('d', 64);
     var original = "\"InstallConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"depots\" { \"441\" { // a } in a comment\n\"Other\" \"escaped \\\" } quote\" \"DecryptionKey\" \"" + new string('a', 64) + "\" } } } } } }\n\"other\" { \"441\" { \"DecryptionKey\" \"keep\" } } [$LINUX]";
     var updated = VdfDepotKeys.ApplyOverrides(original, new Dictionary<string, string> { ["441"] = manual });

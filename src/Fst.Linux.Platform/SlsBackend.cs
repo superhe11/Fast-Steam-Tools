@@ -316,7 +316,7 @@ public static class SlsBackend
                 File.Copy(path, copy);
             originals[path] = copy;
         }
-        File.WriteAllText(Path.Combine(backup, "restore.json"), JsonSerializer.Serialize(originals.Select(p => new { target = p.Key, backup = p.Value })));
+        File.WriteAllText(Path.Combine(backup, "restore.json"), JsonSerializer.Serialize(originals.Select(p => new { target = p.Key, backup = p.Value, expected = BackupFile.Fingerprint(changes[p.Key]) })));
         var committed = new List<string>();
         try
         {

@@ -324,7 +324,8 @@ public sealed partial class DesktopApp : Application
         };
         languages.SelectionChanged += (_, _) => { if (languages.SelectedItem is LanguageInfo locale) L.Language = locale.Code; };
         var back = Button("Back", () => { preferencesOpen = false; RebuildMain(); });
-        window.Content = Frame(window, Stack(Row(Text("Settings", 22), back, "*,120"), Card(Row(Text("Language", 15), languages, "*,260")), ComponentSettings()));
+        window.Content = Frame(window, Stack(Row(Text("Settings", 22), back, "*,120"), Card(Row(Text("Language", 15), languages, "*,260")), ComponentSettings(),
+            Row(Button("Diagnostics", OpenDiagnostics), Button("Backups", OpenBackups), "*,*")));
     }
     private void UpdateMain()
     {
@@ -497,6 +498,17 @@ public sealed partial class DesktopApp : Application
                 Check(updateComponents != null && Equals(updateComponents.Content, L.T("Update components")) && updateComponents.Bounds.Height > 0
                     && updateComponents.TranslatePoint(new Point(0, updateComponents.Bounds.Height), window)?.Y <= window.Height,
                     "component update control fits the settings page: " + code);
+                foreach (var key in new[] { "Diagnostics", "Backups" })
+                {
+                    var button = FindButton(key);
+                    Check(button.Bounds.Height > 0 && button.TranslatePoint(new Point(0, button.Bounds.Height), window)?.Y <= window.Height,
+                        "maintenance control fits the settings page: " + key + " " + code);
+                    Click(button);
+                    var dialog = lifetime.Windows.Single(w => w != window && w.IsVisible &&
+                        w.GetLogicalDescendants().OfType<TextBlock>().Any(label => label.Text == L.T(key)));
+                    dialog.UpdateLayout();
+                    dialog.Close();
+                }
                 CheckButtonAlignment();
                 Save("linux-settings-" + code + ".png");
                 Click(FindButton("Back"));

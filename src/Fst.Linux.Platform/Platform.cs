@@ -212,10 +212,12 @@ public static class SteamControl
         }
     }
 
-    internal static void RequireStopped()
+    internal static void RequireStopped() => RequireStopped("Close Steam before installing.");
+
+    internal static void RequireStopped(string message)
     {
         if (OperatingSystem.IsLinux() && SteamRunning())
-            throw new IOException(L.T("Close Steam before installing."));
+            throw new IOException(L.T(message));
     }
 
     public static void Start(Settings settings)
