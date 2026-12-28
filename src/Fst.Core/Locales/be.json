@@ -4,6 +4,7 @@
   "steamLanguage": "russian",
   "messages": {
     "Maintenance": "Абслугоўванне",
+    "Shared game files have changed. Restore newer backups first.": "Агульныя файлы гульняў змяніліся. Спачатку аднавіце навейшыя копіі.",
     "Diagnostics": "Дыягностыка",
     "Backups": "Рэзервовыя копіі",
     "Restore": "Аднавіць",
@@ -38,7 +39,7 @@
     "Open the store in Steam.": "Адкрыйце краму ў Steam.",
     "Family module": "Сямейны модуль",
     "Disabled": "Адключана",
-    "Installed": "Усталявана",
+    "Component installed": "Усталяваны",
     "Not installed": "Не ўсталявана",
     "Missing files": "Не хапае файлаў",
     "Module loaded": "Модуль загружаны",

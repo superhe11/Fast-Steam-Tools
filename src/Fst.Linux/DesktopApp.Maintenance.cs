@@ -13,7 +13,7 @@ public sealed partial class DesktopApp
         var warning = Text("", 13, true);
         void Refresh()
         {
-            string FileState(string path) => L.T(File.Exists(path) ? "Installed" : "Missing files");
+            string FileState(string path) => L.T(File.Exists(path) ? "Component installed" : "Missing files");
             report.Text = string.Join("\n\n",
                 "FST  v" + typeof(DesktopApp).Assembly.GetName().Version!.ToString(3),
                 L.T(!File.Exists(Path.Combine(settings.SteamRoot, "steam.sh")) ? "Steam folder not found. Check Folders." :

@@ -22,6 +22,28 @@ public sealed record FstUpdate(string Tag, string Digest, long Size)
         }
     }
 
+    public static void CleanupInstallers(string folder)
+    {
+        try
+        {
+            var directory = new DirectoryInfo(folder);
+            if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return;
+            foreach (var file in directory.EnumerateFiles("FST-Setup-*.exe"))
+            {
+                if (!Regex.IsMatch(file.Name, @"\AFST-Setup-[0-9a-f]{32}\.exe\z"))
+                    continue;
+                try
+                {
+                    if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        file.Delete();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     private const long MaxBytes = 256L * 1024 * 1024;
     private static InvalidDataException Invalid() => new(L.T("Could not verify the FST update."));
     private static readonly HttpClient Client = new() { MaxResponseContentBufferSize = 8 * 1024 * 1024 };

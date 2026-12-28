@@ -1,10 +1,22 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using L = Fst.Core.Localization;
 
 namespace Fst.Core;
 
-public sealed record BackupFile(string Target, [property: System.Text.Json.Serialization.JsonRequired] string? Backup);
+public sealed record BackupFile(string Target, [property: System.Text.Json.Serialization.JsonRequired] string? Backup, string? Expected = null)
+{
+    public static string Fingerprint(byte[]? bytes) => bytes == null ? "missing" : Convert.ToHexString(SHA256.HashData(bytes));
+
+    internal static string FingerprintFile(string? path)
+    {
+        if (path == null || !File.Exists(path))
+            return "missing";
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+}
 public sealed record BackupPoint(string DirectoryPath, DateTime Created, BackupFile[] Files)
 {
     public override string ToString()
@@ -38,13 +50,16 @@ public sealed class BackupCatalog(string root, string[] luaDirs, string[] depotD
         return path;
     }
 
+    private static bool Includes(string[]? folders, string? dir) =>
+        folders?.Any(path => Paths.Equals(Path.TrimEndingDirectorySeparator(path), dir)) == true;
+
     private bool Allowed(string file)
     {
         var dir = Path.GetDirectoryName(file);
         var name = Path.GetFileName(file);
-        return luaDirs.Contains(dir, Paths) && Regex.IsMatch(name, @"\A[0-9]+\.lua\z")
-            || depotDirs.Contains(dir, Paths) && Regex.IsMatch(name, @"\A[0-9]+_[0-9]+\.manifest\z")
-            || steamApps?.Contains(dir, Paths) == true && Regex.IsMatch(name, @"\Aappmanifest_[0-9]+\.acf\z")
+        return Includes(luaDirs, dir) && Regex.IsMatch(name, @"\A[0-9]+\.lua\z")
+            || Includes(depotDirs, dir) && Regex.IsMatch(name, @"\A[0-9]+_[0-9]+\.manifest\z")
+            || Includes(steamApps, dir) && Regex.IsMatch(name, @"\Aappmanifest_[0-9]+\.acf\z")
             || extraFiles.Contains(file, Paths);
     }
 
@@ -104,12 +119,43 @@ public sealed class BackupCatalog(string root, string[] luaDirs, string[] depotD
         return (points, points.Length > 0 ? 0 : -1, status);
     }
 
+    // Linux game installs share configuration, keys and ownership records. Restoring an
+    // older snapshot over later changes would orphan games whose Lua files remain.
+    private void CheckSharedFiles(BackupPoint point)
+    {
+        BackupPoint[]? history = null;
+        foreach (var file in point.Files.Where(f => extraFiles.Contains(f.Target, Paths)))
+        {
+            var expected = file.Expected;
+            if (expected == null)
+            {
+                // Older plans only saved the state before each operation. The next
+                // snapshot of this file also describes the state left by this one.
+                history ??= List().Where(p => !Paths.Equals(p.DirectoryPath, point.DirectoryPath) && p.Created >= point.Created)
+                    .OrderBy(p => p.Created).ToArray();
+                var next = history.SelectMany(p => p.Files.Where(f => Paths.Equals(f.Target, file.Target))
+                    .Select(f => (p.Created, f.Backup))).Take(2).ToArray();
+                if (next.Length == 0)
+                    continue;
+                if (next[0].Created == point.Created || (next.Length == 2 && next[0].Created == next[1].Created))
+                    throw SharedFilesChanged();
+                expected = BackupFile.FingerprintFile(next[0].Backup);
+            }
+            if (BackupFile.FingerprintFile(file.Target) != expected)
+                throw SharedFilesChanged();
+        }
+    }
+
+    private static InvalidOperationException SharedFilesChanged() =>
+        new(L.T("Shared game files have changed. Restore newer backups first."));
+
     public string Restore(BackupPoint selected)
     {
         requireStopped();
         var point = Read(selected.DirectoryPath);
         if (!point.Files.SequenceEqual(selected.Files))
             throw Invalid();
+        CheckSharedFiles(point);
         var undo = Path.Combine(root, "undo-" + Guid.NewGuid().ToString("N"));
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(undo);
@@ -121,7 +167,7 @@ public sealed class BackupCatalog(string root, string[] luaDirs, string[] depotD
             var copy = File.Exists(file.Target) ? Path.Combine(undo, before.Count + ".bak") : null;
             if (copy != null)
                 File.Copy(file.Target, copy);
-            before.Add(new(file.Target, copy));
+            before.Add(new(file.Target, copy, extraFiles.Contains(file.Target, Paths) ? BackupFile.FingerprintFile(file.Backup) : null));
         }
         File.WriteAllBytes(Path.Combine(undo, "restore.json"), JsonSerializer.SerializeToUtf8Bytes(before, Json));
         var written = 0;

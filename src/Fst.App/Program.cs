@@ -256,6 +256,8 @@ internal static class Program
             }
             if (!first)
                 return;
+            if (Maintenance.Installed)
+                FstUpdate.CleanupInstallers(Path.Combine(Settings.DataRoot, "updates"));
             L.Changed += () => { settings.Language = L.Language; settings.Save(); };
             Application.Run(new TrayContext(settings, importIndex >= 0 ? args[importIndex + 1] : null, args.Contains("--show")));
         }

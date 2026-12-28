@@ -14,6 +14,8 @@ internal static class MaintenanceTests
         LuaCatalog.Remove("10", [dir], backups);
         var catalog = new BackupCatalog(backups, [dir], [], [], () => { });
         var removal = catalog.List().Single();
+        var trailing = new BackupCatalog(backups, [dir + Path.DirectorySeparatorChar], [], [], () => { });
+        check(trailing.List().Single().DirectoryPath == removal.DirectoryPath, "trailing separator in configured Lua folder preserves backup eligibility");
         check(!File.Exists(a) && removal.Preview.Contains(a), "preview a real Lua deletion backup");
         var saved = catalog.Restore(removal);
         check(File.ReadAllText(a) == "old", "restore removed files");
@@ -93,7 +95,11 @@ internal static class MaintenanceTests
         var staging = Path.Combine(root, "updates");
         var path = await update.DownloadAsync(staging, default, http);
         check(File.ReadAllBytes(path).SequenceEqual(data), "verified FST download uses the expected release and installer");
-        File.Delete(path);
+        var keep = Path.Combine(staging, "FST-Setup-manual.exe");
+        File.WriteAllText(keep, "manual");
+        FstUpdate.CleanupInstallers(staging);
+        check(!File.Exists(path) && File.Exists(keep), "startup removes only generated installers");
+        File.Delete(keep);
         foreach (var bad in new[] { update with { Size = 2 }, update with { Digest = "sha256:" + new string('0', 64) }, update with { Tag = "../bad" } })
         {
             try

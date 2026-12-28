@@ -4,6 +4,7 @@
   "steamLanguage": "english",
   "messages": {
     "Maintenance": "Maintenance",
+    "Shared game files have changed. Restore newer backups first.": "Shared game files have changed. Restore newer backups first.",
     "Diagnostics": "Diagnostics",
     "Backups": "Backups",
     "Restore": "Restore",
@@ -38,7 +39,7 @@
     "Open the store in Steam.": "Open the store in Steam.",
     "Family module": "Family module",
     "Disabled": "Disabled",
-    "Installed": "Installed",
+    "Component installed": "Component installed",
     "Not installed": "Not installed",
     "Missing files": "Missing files",
     "Module loaded": "Module loaded",
