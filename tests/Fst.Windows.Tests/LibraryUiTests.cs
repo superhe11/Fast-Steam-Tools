@@ -29,7 +29,26 @@ internal static class LibraryUiTests
                 form.Controls.OfType<Button>().Single(b => b.Text == "›").PerformClick();
                 check(gallery.Controls.Count == 2 && gallery.Controls.Cast<Control>().All(t => t.Controls.OfType<FstCheckBox>().Single().Checked),
                     "Windows library keeps selection across pages");
+                ContextMenuStrip OpenMenu(string label)
+                {
+                    form.Controls.OfType<Button>().Single(b => b.Text == Localization.T(label)).PerformClick();
+                    return ToolStripManager.FindToolStrip("LibraryMenu") as ContextMenuStrip
+                        ?? throw new Exception("Library menu did not open.");
+                }
+                foreach (var label in new[] { "All games", "All states", "Recently added", "Collections" })
+                {
+                    var menu = OpenMenu(label);
+                    menu.Close();
+                    Application.DoEvents();
+                    check(form.Visible && !menu.Visible, "Windows library stays open after dismissing " + label);
+                }
+                var sort = OpenMenu("Recently added");
+                sort.Items[1].PerformClick();
+                sort.Close();
+                Application.DoEvents();
+                check(form.Controls.OfType<Button>().Any(b => b.Text == Localization.T("By name")), "reopened library menu applies the selected sort");
                 form.Close();
+                check(sort.IsDisposed, "closing the library releases its menu");
             }
             catch (Exception e) { failure = e; }
         });

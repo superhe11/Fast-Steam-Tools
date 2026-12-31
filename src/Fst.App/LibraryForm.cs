@@ -21,6 +21,7 @@ internal sealed class LibraryForm : FstWindow
     private readonly bool preview;
     private readonly CancellationTokenSource lifetime = new();
     private readonly ToolTip tips = new();
+    private readonly ContextMenuStrip menu = new() { Name = "LibraryMenu", ShowImageMargin = false, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink };
     private readonly Panel gallery = new() { Name = "LibraryGallery", Bounds = new Rectangle(20, 162, 920, 420) };
     private readonly Label status = UiTheme.Label("", new Rectangle(20, 596, 920, 30), 10, true);
     private readonly FstInput search = UiTheme.Input("", new Rectangle(20, 108, 302, 40));
@@ -74,6 +75,8 @@ internal sealed class LibraryForm : FstWindow
         };
         void LanguageChanged() => Run(Reload);
         L.Changed += LanguageChanged;
+        // WinForms still uses the menu handle after raising Closed.
+        Disposed += (_, _) => menu.Dispose();
         FormClosed += (_, _) => { L.Changed -= LanguageChanged; lifetime.Cancel(); tips.Dispose(); };
     }
 
@@ -96,22 +99,21 @@ internal sealed class LibraryForm : FstWindow
 
     private void Choose(Control owner, IEnumerable<string> options, Action<int> select)
     {
-        var menu = Menu();
+        ClearMenu();
         foreach (var (i, label) in options.Index())
             menu.Items.Add(label, null, (_, _) => { select(i); view.Page = 0; Render(); });
         menu.Show(owner, new Point(0, owner.Height));
     }
 
-    private static ContextMenuStrip Menu()
+    private void ClearMenu()
     {
-        var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = UiTheme.Surface, ForeColor = UiTheme.Ink };
-        menu.Closed += (_, _) => menu.Dispose();
-        return menu;
+        while (menu.Items.Count > 0)
+            menu.Items[0].Dispose();
     }
 
     private void Manage(Control owner)
     {
-        var menu = Menu();
+        ClearMenu();
         void Item(string text, Action action) => menu.Items.Add(text, null, (_, _) => Run(() => { action(); Render(); }));
         Item(L.T("New collection"), () =>
         {
